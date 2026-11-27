@@ -1,0 +1,443 @@
+/* Isolated administrative layer. All shared writes and approvals go through the authorized backend. */
+const E = window.ConciliacionEngine, S = window.ConciliacionSchema;
+const h = value => escapeHtml(String(value ?? ''));
+const $a = selector => document.querySelector(selector);
+const link = document.createElement('link');
+link.rel = 'stylesheet'; link.href = './automatizacion.css'; document.head.append(link);
+const section = document.createElement('section');
+section.className = 'card auto-section';
+section.id = 'automatizacion';
+section.innerHTML = `
+  <div class="rowBetween"><div><h2>Automatización</h2><p class="sub2">Conciliación inteligente de cuentas de cobro.</p></div>
+  <button class="ghost" id="autoRefresh" type="button">Cargar periodo y actualizar</button></div>
+  <p class="hint" id="autoPeriod">Utiliza el mes y las fechas seleccionadas arriba. Consulta todos los docentes del periodo.</p>
+  <p class="auto-status" id="autoStatus" role="status" aria-live="polite">Carga el periodo para consultar las conciliaciones.</p>
+  <label class="auto-drop" id="autoDrop">Arrastra tus cuentas de cobro o selecciona archivos
+    <input id="autoFiles" type="file" multiple accept=".pdf,.docx,.jpg,.jpeg,.png">
+    <span class="hint">PDF, Word DOCX, JPG y PNG · Máximo 10 MB por archivo y 100 páginas PDF.</span>
+  </label>
+  <p class="hint">Los documentos se conservan en almacenamiento privado. El texto legible se extrae localmente y se excluyen líneas de contacto, dirección y datos bancarios antes de enviarlo a OpenAI. Los PDF escaneados e imágenes se envían para lectura visual. Revisa que contengan únicamente los datos necesarios.</p>
+  <ul class="auto-queue" id="autoQueue"></ul>
+  <div class="auto-toolbar">
+    <button class="primary" id="autoProcess" type="button">Procesar y conciliar cuentas de cobro</button>
+    <button class="ghost" id="autoRetry" type="button">Reintentar errores</button>
+    <button class="ghost" id="autoStop" type="button" hidden>Detener al terminar el documento actual</button>
+    <button class="ghost" id="autoBulk" type="button">Aprobar cuentas que coinciden</button>
+  </div>
+  <div class="auto-kpis" id="autoKpis"></div>
+  <div class="auto-toolbar">
+    <input id="autoSearch" aria-label="Buscar docente" placeholder="Buscar docente…">
+    <select id="autoFilter" aria-label="Filtrar cuentas">
+      <option value="all">Todos</option><option value="alerts">Solo cuentas con alertas</option>
+      <option value="match">Coinciden</option><option value="difference">No coinciden</option>
+      <option value="missing">Pendientes de documento</option><option value="unknown">Sin identificar</option>
+      <option value="approved">Aprobados</option><option value="pending">Pendientes de aprobación</option>
+      <option value="money">Diferencias monetarias</option>
+    </select>
+    <select id="autoAlertFilter" aria-label="Tipo de alerta"><option value="">Todos los tipos de alerta</option></select>
+    <select id="autoSort" aria-label="Ordenar"><option value="review">Prioridad de revisión</option><option value="name">Nombre</option><option value="status">Estado</option><option value="difference">Diferencia monetaria</option><option value="alerts">Cantidad de alertas</option><option value="date">Fecha de procesamiento</option></select>
+  </div>
+  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Alertas</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
+`;
+document.querySelector('main').append(section);
+const dialog = document.createElement('dialog');
+dialog.className = 'auto-detail'; dialog.setAttribute('aria-label', 'Detalle de conciliación');
+dialog.innerHTML = '<div class="dlgCard"><div class="dlgHead"><div class="dlgTitle" id="autoDetailTitle"></div><button class="x" id="autoClose" aria-label="Cerrar">✕</button></div><p id="autoDetailStatus" role="status"></p><div id="autoDetail"></div></div>';
+document.body.append(dialog);
+let snapshot = null, records = [], queue = [], busy = false, stopping = false, selected = null, epoch = 0, blobUrl = null;
+let refreshing = null;
+let configUnsubscribes = [], referenceRefreshTimer = null;
+const dbPromise = new Promise((resolve, reject) => {
+  const req = indexedDB.open('musicala-conciliacion', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('cola', { keyPath: 'id' });
+  req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+});
+async function persist(item, remove = false) {
+  const db = await dbPromise;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('cola', 'readwrite');
+    if (remove) tx.objectStore('cola').delete(item.id); else tx.objectStore('cola').put(item);
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+  });
+}
+const restore = dbPromise.then(db => new Promise((resolve, reject) => {
+  const req = db.transaction('cola').objectStore('cola').getAll();
+  req.onsuccess = () => { queue = req.result.map(i => ({ ...i, state: i.state === 'Procesado correctamente' || i.state === 'Requiere revisión' ? i.state : 'Pendiente' })); drawQueue(); resolve(); };
+  req.onerror = () => reject(req.error);
+})).catch(error => status('No se pudo recuperar la cola local: ' + error.message));
+function period() {
+  const p = { from: $a('#desde').value, to: $a('#hasta').value };
+  if (!E.date(p.from) || !E.date(p.to) || p.from > p.to) throw Error('Selecciona un periodo válido en los campos Desde y Hasta.');
+  return p;
+}
+const periodKey = p => p.from + '/' + p.to;
+const status = message => { $a('#autoStatus').textContent = message; };
+const pending = r => r.result?.alerts.filter(a => !a.resolution) || [];
+function state(r) { return r.stale ? 'Desactualizada · requiere revisión' : r.approved ? 'Aprobado' : r.result?.status || 'Sin cuenta de cobro'; }
+function badge(r) {
+  const text = state(r), cls = r.stale ? 'alert' : r.approved || text === 'Coincide' ? 'match' : text === 'No coincide' ? 'error' : text.includes('alertas') || text.includes('excepciones') ? 'alert' : '';
+  return '<span class="auto-state ' + cls + '">' + h(text) + '</span>';
+}
+async function call(data) {
+  initFirebase();
+  await ensureAuth();
+  if (!firebaseApp) throw Error('No se pudo iniciar Firebase RIP.');
+  try {
+    const fn = firebaseApp.functions('us-central1').httpsCallable('conciliacionCuentas', { timeout: 360000 });
+    return (await fn(data)).data;
+  } catch (error) {
+    if (['functions/not-found', 'functions/unavailable'].includes(error.code))
+      throw Error('El servicio de conciliación no está disponible. Debe desplegarse la función conciliacionCuentas en rip-musicala; no se ha procesado una cuenta ficticia.');
+    throw error;
+  }
+}
+async function refresh() {
+  if (refreshing) return refreshing;
+  const p = period(), generation = epoch;
+  refreshing = (async () => {
+    status('Consultando registros y conciliaciones del periodo…');
+    const result = await call({ action: 'list', period: p });
+    if (generation !== epoch || periodKey(p) !== periodKey(period())) return;
+    snapshot = result.snapshot; records = result.records.filter(r => !r.supersededBy);
+    if (dialog.open && selected) {
+      const fresh = records.find(r => r.id === selected.id);
+      if (fresh && (fresh.stale || fresh.version !== selected.version)) {
+        selected.stale = fresh.stale;
+        $a('#autoDetailStatus').textContent = 'La referencia o las decisiones de esta cuenta cambiaron. Vuelve a conciliar o abre de nuevo el detalle antes de aprobar.';
+        const approve = dialog.querySelector('[data-action="approve"]'); if (approve) approve.disabled = true;
+      }
+    }
+    $a('#autoPeriod').textContent = 'Periodo: ' + p.from + ' al ' + p.to + ' · Fuente: liquidación oficial de RIP · Sin escrituras en Flujo de Caja.';
+    draw();
+    status(records.some(r => r.stale) ? 'RIP cambió: hay cuentas desactualizadas. Reconcílialas antes de aprobar.' : 'Periodo actualizado. Las aprobaciones son independientes del resultado de extracción.');
+  })().catch(error => { status(error.message); throw error; }).finally(() => {
+    refreshing = null;
+    if (generation !== epoch && firebase.auth().currentUser) refresh().catch(() => {});
+  });
+  return refreshing;
+}
+function drawQueue() {
+  $a('#autoQueue').innerHTML = queue.map((i, n) => i.ownerUid !== firebase.auth().currentUser?.uid ? '' : '<li><span><b>' + h(i.file.name) + '</b><br>' + h(i.period.from + ' al ' + i.period.to) + ' · ' + h(i.state) + (i.error ? '<br>' + h(i.error) : '') + '</span>' +
+    '<button class="ghost" data-remove="' + n + '" ' + (busy ? 'disabled' : '') + '>Eliminar</button>' +
+    (i.state === 'Error de procesamiento' ? '<button class="ghost" data-fallback="' + n + '" ' + (busy ? 'disabled' : '') + '>Reintentar con modelo de mayor capacidad</button>' : '') + '</li>').join('');
+  for (const id of ['#autoProcess', '#autoRetry', '#autoBulk', '#autoRefresh', '#autoFiles']) $a(id).disabled = busy;
+  $a('#autoStop').hidden = !busy;
+}
+async function addFiles(files, replaces = null) {
+  await restore;
+  const owner = await ensureAuth();
+  const p = period();
+  for (const file of files) {
+    if (!/\.(pdf|docx|jpe?g|png)$/i.test(file.name) || file.size > 10 * 1024 * 1024 || !file.size) { status(file.name + ': usa un tipo permitido de máximo 10 MB.'); continue; }
+    const fileHash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+    if (queue.some(i => i.ownerUid === owner.uid && i.fileHash === fileHash && periodKey(i.period) === periodKey(p))) { status('Documento duplicado en la cola: ' + file.name); continue; }
+    const item = { id: crypto.randomUUID(), ownerUid: owner.uid, file, fileHash, period: p, state: 'Pendiente', replaces };
+    await persist(item); queue.push(item);
+  }
+  drawQueue();
+}
+// Exclude unnecessary personal information from text sent to the model.
+function minimize(text) {
+  return text.split('\n').filter(line => !/\b(banco|banca|bancolombia|davivienda|nequi|daviplata|cuenta (?:de ahorros|corriente|bancaria)|direcci[oó]n|domicilio personal|tel[eé]fono|celular|correo|e-?mail)\b/i.test(line))
+    .join('\n').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[correo excluido]');
+}
+async function localText(file) {
+  const buffer = await file.arrayBuffer();
+  if (/\.docx$/i.test(file.name)) {
+    if (!window.mammoth) throw Error('No cargó el lector Word.');
+    return minimize((await window.mammoth.extractRawText({ arrayBuffer: buffer })).value);
+  }
+  if (!/\.pdf$/i.test(file.name)) return null;
+  const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+  const pdf = await pdfjs.getDocument({ data: buffer, isEvalSupported: false }).promise;
+  try {
+    if (pdf.numPages > 100) throw Error('El PDF supera las 100 páginas.');
+    const pages = [];
+    let allReadable = true;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i), content = await page.getTextContent();
+      const text = content.items.map(item => item.str + (item.hasEOL ? '\n' : ' ')).join('');
+      if (text.trim().length < 80) allReadable = false;
+      pages.push('[Página ' + i + ']\n' + text);
+    }
+    // A mixed scanned/text PDF must retain its scanned pages.
+    if (!allReadable) return null;
+    const minimized = minimize(pages.join('\n\n'));
+    if (minimized.trim().length < 80) throw Error('No fue posible excluir los datos personales sin perder el contenido. Carga una versión sin datos bancarios o de contacto.');
+    return minimized;
+  } finally { await pdf.destroy(); }
+}
+async function base64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+async function processQueue(errorsOnly = false, only = null) {
+  if (busy) return;
+  await restore;
+  busy = true; stopping = false; drawQueue();
+  try {
+    const owner = await ensureAuth();
+    const items = (only ? [only] : queue.filter(i => errorsOnly ? i.state === 'Error de procesamiento' : i.state === 'Pendiente')).filter(i => i.ownerUid === owner.uid);
+    for (const item of items) {
+      if (stopping || firebase.auth().currentUser?.uid !== owner.uid) break;
+      try {
+        item.state = 'Procesando documento'; item.error = null; drawQueue(); await persist(item);
+        const text = await localText(item.file);
+        item.state = 'Identificando docente'; drawQueue();
+        const payload = { action: 'process', period: item.period, filename: item.file.name, fileHash: item.fileHash,
+          base64: await base64(item.file), text, useFallback: !!item.useFallback, replaces: item.replaces,
+          forceExtraction: !!item.forceExtraction, expectedVersion: item.expectedVersion };
+        item.state = 'Conciliando registros'; drawQueue();
+        const result = await call(payload);
+        item.recordId = result.record.id;
+        item.state = pending(result.record).length ? 'Requiere revisión' : 'Procesado correctamente';
+        if (result.duplicate) item.error = 'Documento ya registrado; se reutilizó la conciliación existente.';
+        await persist(item); drawQueue();
+      } catch (error) {
+        item.state = 'Error de procesamiento'; item.error = error.message; await persist(item); drawQueue();
+      }
+    }
+    await refresh();
+  } catch (error) { status(error.message); }
+  finally { busy = false; drawQueue(); }
+}
+function allRows() {
+  if (!snapshot) return [];
+  const rows = records.map(r => ({ ...r, displayName: snapshot.teachers.find(t => t.id === r.teacherId)?.name || (r.corrected || r.original).teacherName || 'Sin identificar' }));
+  for (const t of snapshot.teachers) if ((t.classes.length || t.total) && !records.some(r => r.teacherId === t.id))
+    rows.push({ id: null, teacherId: t.id, displayName: t.name, reference: t, result: null });
+  return rows;
+}
+function draw() {
+  const rows = allRows(), accounts = rows.filter(r => r.id), missing = rows.filter(r => !r.id);
+  const received = new Set(accounts.filter(r => r.teacherId).map(r => r.teacherId));
+  const ripTotal = (snapshot?.teachers || []).reduce((s,t) => s + t.total, 0);
+  const documentTotal = accounts.reduce((s,r) => s + (r.result.documentTotal || 0), 0);
+  const differences = (snapshot?.teachers || []).map(t => accounts.filter(r => r.teacherId === t.id).reduce((s,r) => s + (r.result.documentTotal || 0), 0) - t.total);
+  differences.push(...accounts.filter(r => !r.teacherId).map(r => r.result.documentTotal || 0));
+  const kpis = [
+    ['Docentes con liquidación', snapshot?.teachers.filter(t => t.classes.length || t.total).length || 0], ['Cuentas recibidas', accounts.length],
+    ['Pendientes de recibir', (snapshot?.teachers || []).filter(t => (t.classes.length || t.total) && !received.has(t.id)).length],
+    ['Coinciden', accounts.filter(r => r.result.status === 'Coincide' && !r.stale).length],
+    ['Con alertas', accounts.filter(r => pending(r).length || r.stale).length],
+    ['No coinciden', accounts.filter(r => r.result.status === 'No coincide').length],
+    ['Aprobadas', accounts.filter(r => r.approved && !r.stale).length],
+    ['Total RIP', money(ripTotal)],
+    ['Total cobrado', money(documentTotal)],
+    ['Diferencia neta', money(documentTotal - ripTotal)],
+    ['Diferencias absolutas', money(differences.reduce((s,v) => s + Math.abs(v), 0))],
+    ['Alertas pendientes', accounts.reduce((s,r) => s + pending(r).length + (r.stale ? 1 : 0), 0)]
+  ];
+  $a('#autoKpis').innerHTML = kpis.map(([label, value]) => '<div>' + h(label) + '<strong>' + h(value) + '</strong></div>').join('');
+  const types = [...new Set(accounts.flatMap(r => pending(r).map(a => a.code)))].sort();
+  const previous = $a('#autoAlertFilter').value;
+  $a('#autoAlertFilter').innerHTML = '<option value="">Todos los tipos de alerta</option>' + types.map(c => '<option value="' + h(c) + '">' + h(c) + '</option>').join('');
+  $a('#autoAlertFilter').value = types.includes(previous) ? previous : '';
+  drawRows();
+}
+function drawRows() {
+  const filter = $a('#autoFilter').value, query = E.norm($a('#autoSearch').value), code = $a('#autoAlertFilter').value;
+  const rows = allRows().filter(r => (!query || E.norm(r.displayName).includes(query)) && (!code || pending(r).some(a => a.code === code)) &&
+    (filter === 'all' || filter === 'missing' && !r.id || filter === 'unknown' && r.id && !r.teacherId ||
+      filter === 'alerts' && (pending(r).length || r.stale) || filter === 'match' && r.result?.status === 'Coincide' && !r.stale ||
+      filter === 'difference' && r.result?.status === 'No coincide' || filter === 'approved' && r.approved && !r.stale ||
+      filter === 'pending' && r.id && (!r.approved || r.stale) || filter === 'money' && r.result?.difference != null && r.result.difference !== 0));
+  const sort = $a('#autoSort').value;
+  rows.sort((a,b) => {
+    if (sort === 'name') return a.displayName.localeCompare(b.displayName, 'es');
+    if (sort === 'status') return state(a).localeCompare(state(b), 'es');
+    if (sort === 'difference') return Math.abs(b.result?.difference || 0) - Math.abs(a.result?.difference || 0);
+    if (sort === 'date') return (b.processedAt || '').localeCompare(a.processedAt || '');
+    return (b.stale ? 1000 : 0) + pending(b).length - (a.stale ? 1000 : 0) - pending(a).length;
+  });
+  $a('#autoRows').innerHTML = rows.map(r => '<tr><td>' + h(r.displayName) + '</td><td>' + h(r.filename || 'Pendiente') + '</td><td>' +
+    h(r.teacherId ? r.reference?.classes.length ?? r.result?.ripCount ?? 0 : '—') + '</td><td>' + h(r.result?.documentCount ?? '—') + '</td><td>' +
+    ((r.reference?.total ?? r.result?.ripTotal) == null ? '—' : h(money(r.reference?.total ?? r.result?.ripTotal))) + '</td><td>' + (r.result?.documentTotal == null ? '—' : h(money(r.result.documentTotal))) + '</td><td>' +
+    (r.result?.difference == null ? '—' : h(money(r.result.difference))) + '</td><td>' + pending(r).length + '</td><td>' + badge(r) + '</td><td>' +
+    (r.id ? '<button class="ghost" data-detail="' + h(r.id) + '">Revisar</button>' : 'Sin documento') + '</td></tr>').join('') ||
+    '<tr><td colspan="10">No hay cuentas para este filtro.</td></tr>';
+}
+function showDetail(id) {
+  const r = records.find(r => r.id === id); if (!r) return;
+  selected = r; renderDetail();
+  if (!dialog.open) dialog.showModal();
+}
+function renderDetail() {
+  const r = selected, doc = r.corrected || r.original;
+  $a('#autoDetailTitle').textContent = doc.teacherName || r.filename;
+  const teachers = snapshot?.teachers || [];
+  $a('#autoDetail').innerHTML = `
+    <div class="auto-toolbar">${badge(r)}<span>${h(r.period.from)} al ${h(r.period.to)} · Versión ${r.version}</span>
+      <button data-action="original" class="ghost">Ver documento original</button><button data-action="history" class="ghost">Historial de decisiones</button></div>
+    <p>Total declarado: <b>${doc.total == null ? 'Sin determinar' : h(money(doc.total))}</b> · Total RIP: <b>${r.result.ripTotal == null ? 'Sin determinar' : h(money(r.result.ripTotal))}</b> · Diferencia: <b>${r.result.difference == null ? 'Sin determinar' : h(money(r.result.difference))}</b></p>
+    <p class="hint">Modelo: ${h(r.model)} · Tokens: ${h(r.usage?.total_tokens ?? 'No disponibles')} · Costo USD: ${h(r.costUsd ?? 'Sin tarifa configurada')} · Motor: ${h(r.engineVersion)}</p>
+    <details><summary>Información general extraída</summary><pre>${h(JSON.stringify(Object.fromEntries(Object.entries(doc).filter(([key]) => key !== 'classes')), null, 2))}</pre></details>
+    <div id="autoOriginal"></div><div id="autoHistory"></div>
+    <label for="autoTeacher">Docente confirmado</label>
+    <select id="autoTeacher"><option value="">Selecciona…</option>${teachers.map(t => '<option value="' + h(t.id) + '" ' + (r.teacherId === t.id ? 'selected' : '') + '>' + h(t.name) + '</option>').join('')}</select>
+    <label><input type="checkbox" id="autoRemember">Recordar esta asociación de nombre para próximas cuentas</label>
+    <label for="autoReason">Motivo u observación administrativa</label><textarea id="autoReason" maxlength="2000" placeholder="Describe la evidencia de la corrección, asociación o excepción."></textarea>
+    <div class="auto-toolbar"><button data-action="assign" class="ghost">Confirmar docente</button><button data-action="note" class="ghost">Guardar observación</button></div>
+    <h3>Alertas y evidencia</h3>
+    ${r.stale ? '<p class="auto-alert">La referencia de RIP cambió. La aprobación anterior requiere nueva revisión.</p>' : ''}
+    <div id="autoAlerts">${r.result.alerts.map((a, index) => '<div class="auto-alert ' + (a.resolution ? 'resolved' : '') + '">' +
+      '<label><input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '><b>' + h(a.code) + '</b> · ' + h(a.description) + '</label>' +
+      (a.document?.page ? '<p>Página ' + h(a.document.page) + '</p>' : '') +
+      '<details><summary>Consultar evidencia del documento y RIP</summary><pre>' + h(JSON.stringify({ documento:a.document, rip:a.rip },null,2)) + '</pre></details>' +
+      (a.resolution ? '<p>Excepción: ' + h(a.resolution.reason) + ' · ' + h(a.resolution.email) + '</p>' : '<button class="ghost" data-exception="' + index + '">Justificar diferencia</button>') + '</div>').join('') || '<p>No hay alertas.</p>'}</div>
+    <button class="ghost" data-action="message">Generar mensaje de corrección</button>
+    <div id="autoMessageBox" hidden><textarea id="autoMessage" readonly aria-label="Mensaje de corrección"></textarea><button data-action="copy" class="ghost">Copiar mensaje</button><button data-action="request" class="ghost">Registrar solicitud de corrección</button></div>
+    <h3>Comparación de clases</h3>
+    <label><input type="checkbox" id="autoOnlyIssues">Mostrar únicamente inconsistencias</label>
+    <div class="tableWrap"><table><thead><tr><th>Fecha</th><th>Servicio</th><th>Horario documento</th><th>Horario RIP</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
+    <button data-action="links" class="ghost">Guardar asociaciones de clases</button>
+    <details><summary>Corregir extracción conservando el original</summary><p class="hint">Edita los datos JSON. Usa null para datos ausentes. El motivo es obligatorio.</p><textarea class="auto-json" id="autoCorrected" spellcheck="false" aria-label="Datos extraídos">${h(JSON.stringify(doc,null,2))}</textarea><button data-action="correct" class="ghost">Guardar corrección y conciliar</button></details>
+    <label>Reemplazar por documento corregido<input type="file" id="autoReplacement" accept=".pdf,.docx,.jpg,.jpeg,.png"></label>
+    <details><summary>Reprocesar extracción con OpenAI</summary><p class="hint">Genera consumo de API y una nueva versión de extracción. Selecciona el mismo archivo original. Las correcciones y excepciones anteriores quedan en el historial.</p>
+      <label><input type="checkbox" id="autoHigherModel">Utilizar modelo de mayor capacidad</label>
+      <input id="autoReextract" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png"></details>
+    <div class="auto-toolbar"><button data-action="reconcile" class="primary">Volver a conciliar sin consumir OpenAI</button><button data-action="approve" class="primary" ${pending(r).length || r.stale || r.approved || !r.teacherId ? 'disabled' : ''}>Aprobar cuenta</button></div>
+  `;
+  drawComparison();
+}
+function drawComparison() {
+  const r = selected, doc = r.corrected || r.original, refs = r.reference?.classes || [], only = $a('#autoOnlyIssues').checked;
+  $a('#autoComparison').innerHTML = r.result.matches.filter(m => !only || m.status !== 'match').map(m => {
+    const d = m.line === null ? null : doc.classes[m.line], rip = m.ripIndex === null ? null : refs[m.ripIndex];
+    return '<tr><td>' + h(d?.date || rip?.date) + '</td><td>' + h(d?.service || rip?.service) + '</td><td>' + h(d ? (d.start || '?') + '–' + (d.end || '?') : '—') +
+      '</td><td>' + h(rip ? (rip.start || '?') + '–' + (rip.end || '?') : '—') + '</td><td>' + (d?.amount == null ? '—' : h(money(d.amount))) +
+      '</td><td>' + (rip?.amount == null ? '—' : h(money(rip.amount))) + '</td><td>' + (d?.amount != null && rip?.amount != null ? h(money(d.amount - rip.amount)) : '—') +
+      '</td><td>' + h({ match:'Coincide',difference:'Con diferencias',review:'Por confirmar',missing:'RIP sin cobrar' }[m.status]) +
+      (m.line === null ? '' : '<select aria-label="Asociar clase ' + (m.line + 1) + '" data-line="' + m.line + '"><option value="">Sin asociación manual</option>' +
+        refs.map((ref, index) => '<option value="' + index + '" ' + (r.links?.[m.line] === index ? 'selected' : '') + '>' + h(ref.date + ' · ' + ref.service + ' · ' + (ref.start || '?')) + '</option>').join('') + '</select>') +
+      '</td></tr>';
+  }).join('');
+}
+async function update(action, extra = {}) {
+  const result = await call({ action, id: selected.id, expectedVersion: selected.version, reason: $a('#autoReason')?.value || null, ...extra });
+  const index = records.findIndex(r => r.id === result.record.id);
+  if (index >= 0) records[index] = result.record; else records.push(result.record);
+  selected = result.record; draw(); renderDetail(); $a('#autoDetailStatus').textContent = 'Decisión registrada. La cuenta debe aprobarse por separado.';
+}
+dialog.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button || button.id === 'autoClose') return;
+  button.disabled = true;
+  try {
+    const action = button.dataset.action;
+    if (button.dataset.exception !== undefined) await update('update', { exception: selected.result.alerts[+button.dataset.exception].id });
+    else if (action === 'assign') await update('update', { teacherId: $a('#autoTeacher').value, rememberAlias: $a('#autoRemember').checked });
+    else if (action === 'correct') { const corrected = S.validate(JSON.parse($a('#autoCorrected').value)); await update('update', { corrected }); }
+    else if (action === 'links') {
+      const links = { ...selected.links };
+      dialog.querySelectorAll('[data-line]').forEach(s => { if (s.value === '') delete links[s.dataset.line]; else links[s.dataset.line] = +s.value; });
+      await update('update', { links });
+    } else if (action === 'note' || action === 'request') await update('update', { reason: action === 'request' ? 'Solicitud de corrección preparada: ' + $a('#autoMessage').value : $a('#autoReason').value });
+    else if (action === 'reconcile') await update('reconcile');
+    else if (action === 'approve') { await call({ action:'approve', items:[{id:selected.id,version:selected.version}] }); const id=selected.id; await refresh(); showDetail(id); }
+    else if (action === 'message') {
+      const alerts = [...dialog.querySelectorAll('[data-alert-index]:checked')].map(c => selected.result.alerts[+c.dataset.alertIndex]).filter(a => !a.resolution);
+      if (!alerts.length) throw Error('Selecciona las alertas reales para incluir en el mensaje.');
+      $a('#autoMessage').value = E.correctionMessage(selected.corrected || selected.original, alerts); $a('#autoMessageBox').hidden = false;
+    } else if (action === 'copy') { await navigator.clipboard.writeText($a('#autoMessage').value); $a('#autoDetailStatus').textContent = 'Mensaje copiado. No se envió automáticamente.'; }
+    else if (action === 'history') {
+      const result = await call({ action:'history', id:selected.id });
+      $a('#autoHistory').innerHTML = '<h3>Historial de decisiones</h3><pre>' + h(JSON.stringify(result.history,null,2)) + '</pre>';
+    } else if (action === 'original') {
+      const result = await call({ action:'original', id:selected.id });
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      const bytes = Uint8Array.from(atob(result.base64), c => c.charCodeAt(0));
+      const ext = result.filename.split('.').pop().toLowerCase();
+      blobUrl = URL.createObjectURL(new Blob([bytes], { type:ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : /jpe?g/.test(ext) ? 'image/jpeg' : 'application/octet-stream' }));
+      $a('#autoOriginal').innerHTML = '<p><a href="' + h(blobUrl) + '" download="' + h(result.filename) + '">Descargar documento original</a></p>' +
+        (ext === 'pdf' ? '<iframe title="Documento original" src="' + h(blobUrl) + '"></iframe>' : /png|jpe?g/.test(ext) ? '<img alt="Documento original" style="max-width:100%" src="' + h(blobUrl) + '">' : '<p>Descarga el archivo Word para revisar su formato original.</p>');
+    }
+  } catch (error) { $a('#autoDetailStatus').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+dialog.addEventListener('change', async event => {
+  if (event.target.id === 'autoOnlyIssues') drawComparison();
+  if (event.target.id === 'autoReplacement' && event.target.files.length) {
+    try { await addFiles(event.target.files, selected.id); $a('#autoDetailStatus').textContent = 'Versión corregida agregada a la cola. Procesa el documento para reemplazar la cuenta conservando su historial.'; }
+    catch (error) { $a('#autoDetailStatus').textContent = error.message; }
+  }
+  if (event.target.id === 'autoReextract' && event.target.files.length) {
+    try {
+      const file = event.target.files[0];
+      const fileHash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+      if (fileHash !== selected.fileHash) throw Error('El archivo cambió. Utiliza Reemplazar por documento corregido.');
+      const item = { id:crypto.randomUUID(), ownerUid:firebase.auth().currentUser.uid, file, fileHash, period:selected.period, state:'Pendiente', forceExtraction:true,
+        expectedVersion:selected.version, useFallback:$a('#autoHigherModel').checked };
+      queue.push(item); await persist(item); await processQueue(false, item);
+      showDetail(selected.id);
+    } catch (error) { $a('#autoDetailStatus').textContent = error.message; }
+  }
+});
+$a('#autoClose').onclick = () => dialog.close();
+dialog.addEventListener('close', () => { if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } });
+$a('#autoFiles').onchange = event => addFiles(event.target.files).then(() => { event.target.value = ''; }).catch(error => status(error.message));
+$a('#autoDrop').addEventListener('dragover', e => { e.preventDefault(); e.currentTarget.classList.add('drag'); });
+$a('#autoDrop').addEventListener('dragleave', e => e.currentTarget.classList.remove('drag'));
+$a('#autoDrop').addEventListener('drop', e => { e.preventDefault(); e.currentTarget.classList.remove('drag'); if (!busy) addFiles(e.dataTransfer.files).catch(error => status(error.message)); });
+$a('#autoQueue').onclick = async event => {
+  if (busy) return;
+  try {
+    if (event.target.dataset.remove !== undefined) { const i = +event.target.dataset.remove; await persist(queue[i], true); queue.splice(i, 1); drawQueue(); }
+    if (event.target.dataset.fallback !== undefined) { const item = queue[+event.target.dataset.fallback]; item.useFallback = true; await processQueue(true, item); }
+  } catch (error) { status(error.message); }
+};
+$a('#autoRows').onclick = event => { const button = event.target.closest('[data-detail]'); if (button) showDetail(button.dataset.detail); };
+$a('#autoRefresh').onclick = () => refresh().catch(() => {});
+$a('#autoProcess').onclick = () => processQueue();
+$a('#autoRetry').onclick = () => processQueue(true);
+$a('#autoStop').onclick = () => { stopping = true; status('Se detendrá al terminar el documento actual. La cola queda guardada en este navegador.'); };
+$a('#autoBulk').onclick = async () => {
+  if (busy) return;
+  busy = true; drawQueue();
+  try {
+    await refresh();
+    const ready = records.filter(r => r.teacherId && !r.stale && !r.approved && r.result.status === 'Coincide' && !pending(r).length);
+    if (!ready.length) { status('No hay cuentas que coincidan completamente y estén pendientes de aprobación.'); return; }
+    let count = 0;
+    for (let i = 0; i < ready.length; i += 25) { const result = await call({ action:'approve', items:ready.slice(i,i+25).map(r => ({id:r.id,version:r.version})) }); count += result.approved; }
+    await refresh(); status(count + ' cuentas aprobadas. No se generaron egresos ni pagos.');
+  } catch (error) { status(error.message); }
+  finally { busy = false; drawQueue(); }
+};
+for (const id of ['#autoSearch','#autoFilter','#autoAlertFilter','#autoSort']) $a(id).addEventListener(id === '#autoSearch' ? 'input' : 'change', drawRows);
+function changedPeriod() {
+  epoch++; snapshot = null; records = []; draw(); if (dialog.open) dialog.close();
+  status('Periodo cambiado. Carga el periodo para consultar sus cuentas.');
+  if (firebase.auth().currentUser) refresh().catch(() => {});
+}
+for (const id of ['#mes','#desde','#hasta','#btnModoRango']) $a(id).addEventListener(id === '#btnModoRango' ? 'click' : 'change', changedPeriod);
+window.addEventListener('rip:liquidacion', () => {
+  if (snapshot && !busy) refresh().catch(() => {});
+});
+firebase.auth().onAuthStateChanged(user => {
+  for (const stop of configUnsubscribes) stop();
+  configUnsubscribes = [];
+  if (referenceRefreshTimer) clearTimeout(referenceRefreshTimer);
+  epoch++;
+  if (!user) { snapshot = null; records = []; selected = null; if (dialog.open) dialog.close(); draw(); status('Inicia sesión para consultar información financiera.'); }
+  else {
+    for (const name of ['tarifas_docentes', 'jornadas_docentes']) {
+      let initial = true;
+      const ref = initFirebase().collection('configuracion').doc(name);
+      const stop = ref.onSnapshot?.(() => {
+        if (initial) { initial = false; return; }
+        if (snapshot && !busy) {
+          clearTimeout(referenceRefreshTimer);
+          referenceRefreshTimer = setTimeout(() => refresh().catch(() => {}), 400);
+        }
+      }, () => {});
+      if (stop) configUnsubscribes.push(stop);
+    }
+  }
+  drawQueue();
+});
+draw(); drawQueue();

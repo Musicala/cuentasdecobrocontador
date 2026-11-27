@@ -498,10 +498,11 @@ async function startFirestoreListener(filtros = null) {
 
 function getFirestoreRows() {
   const docs = Array.from(firestoreDocsById.values());
+  const ids = Array.from(firestoreDocsById.keys());
   const counts = participantCountsByClass(docs);
   const countedGroupClasses = new Set();
 
-  return docs.map((obj) => {
+  return docs.map((obj, index) => {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
     const participantCount = counts.get(key) || 1;
     const cat = finalCategory(obj, participantCount);
@@ -515,7 +516,19 @@ function getFirestoreRows() {
       }
     }
 
-    return firestoreDocToRow(obj, participantCount, qty);
+    const row = firestoreDocToRow(obj, participantCount, qty);
+    // Evidence for reconciliation only; existing columns and liquidation remain unchanged.
+    row._reference = {
+      id: ids[index],
+      service: norm(fieldFirst(obj, ["servicio", "Servicio", "F", "f"])) || null,
+      start: norm(fieldFirst(obj, ["hora", "Hora", "horaInicio", "inicio", "startTime"])) || null,
+      end: norm(fieldFirst(obj, ["horaFin", "horaFinal", "fin", "endTime"])) || null,
+      durationMinutes: Number.isFinite(obj.duracionMinutos) ? obj.duracionMinutos : null,
+      modality: norm(fieldFirst(obj, ["modalidad", "Modalidad"])) || null,
+      attendance: norm(fieldFirst(obj, ["asistencia", "estadoAsistencia"])) || null,
+      notes: norm(fieldFirst(obj, ["novedades", "observaciones"])) || null,
+    };
+    return row;
   });
 }
 
@@ -1239,7 +1252,7 @@ function calcularConDatos(data, options = {}) {
       // detalle
       const keyDetail = kdoc + "||" + cat;
       if (!details.has(keyDetail)) details.set(keyDetail, []);
-      if (!jornada) details.get(keyDetail).push({ nombre, fecha, qty });
+      if (!jornada) details.get(keyDetail).push({ nombre, fecha, qty, reference: r._reference || null });
 
       if (!byDoc.has(kdoc)) byDoc.set(kdoc, { docente: docenteDisplay, cats: {}, totalQty: 0, value: 0, fixedValue: 0 });
       const row = byDoc.get(kdoc);
@@ -1355,6 +1368,7 @@ function calcularConDatos(data, options = {}) {
     renderTable(out, cats, totals);
 
     last = { out, cats, totals, filtros, details };
+    window.dispatchEvent?.(new Event("rip:liquidacion"));
 
     console.table({ dropNoDoc, dropBadDate, dropOutRange });
 

@@ -1,0 +1,105 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const E = require('../conciliacion-engine.js');
+const S = require('../conciliacion-schema.js');
+const period = { from:'2026-10-26', to:'2026-11-25' };
+const line = extra => ({ service:'Danza Urbana',date:'2026-11-12',start:'09:00',end:'10:00',durationMinutes:60,
+  modality:'Presencial',classType:null,rate:36000,amount:36000,attendance:null,notes:null,page:1,originalText:'Clase Danza Urbana',ambiguous:false,...extra });
+const document = extra => ({teacherName:'Erika Tatiana López Yate',identification:'123',accountNumber:'003',issuedOn:'2026-11-25',
+  recipient:'Musicala',recipientTaxId:null,periodFrom:period.from,periodTo:period.to,declaredCount:1,total:36000,
+  totalWords:'Treinta y seis mil pesos',signaturePresent:true,notes:null,classes:[line()],...extra});
+const reference = extra => ({id:'ERIKA',name:'Erika Tatiana López Yate',identifications:['123'],aliases:[],total:36000,classes:[line({id:'rip-1'})],...extra});
+const codes = r => r.alerts.map(a => a.code);
+test('una cuenta correcta coincide sin aprobarse automáticamente', () => {
+  const result = E.reconcile(document(), reference(), period);
+  assert.equal(result.status,'Coincide'); assert.equal(result.matches[0].ripIndex,0); assert.equal(result.approved,undefined);
+});
+test('total correcto con clase equivocada no se aprueba', () => {
+  const result = E.reconcile(document({classes:[line({date:'2026-11-13'})]}),reference(),period);
+  assert.ok(codes(result).includes('CLASE_SIN_RIP')); assert.ok(codes(result).includes('RIP_SIN_COBRAR')); assert.equal(result.difference,0); assert.equal(result.status,'No coincide');
+});
+test('clase adicional y omisión se detectan en ambas direcciones', () => {
+  const extra = E.reconcile(document({classes:[line(),line({date:'2026-11-14'})],declaredCount:2,total:72000}),reference(),period);
+  assert.ok(codes(extra).includes('CLASE_SIN_RIP'));
+  const missing = E.reconcile(document(),reference({classes:[line(),line({date:'2026-11-14'})],total:72000}),period);
+  assert.ok(codes(missing).includes('RIP_SIN_COBRAR')); assert.equal(missing.difference,-36000);
+});
+test('tarifa diferente conserva el valor del RIP', () => {
+  const result = E.reconcile(document({classes:[line({amount:44000,rate:44000})],total:44000}),reference(),period);
+  assert.ok(codes(result).includes('TARIFA_DIFERENTE')); assert.ok(codes(result).includes('VALOR_DIFERENTE')); assert.equal(result.ripTotal,36000);
+});
+test('fechas imposibles se conservan sin normalización silenciosa', () => {
+  assert.equal(E.date('31/11/2026'),null); assert.equal(E.date('19/09/2026'),'2026-09-19');
+  const doc=document({classes:[line({date:'31/11/2026'})]});
+  assert.ok(codes(E.reconcile(doc,reference(),period)).includes('FECHA_INVALIDA')); assert.equal(doc.classes[0].date,'31/11/2026');
+});
+test('identidad exacta por identificación y nombre sin tildes', () => {
+  assert.equal(E.identify(document(),[reference()]).teacherId,'ERIKA');
+  assert.equal(E.identify(document({identification:null,teacherName:'ERIKA TATIANA LOPEZ YATE'}),[reference()]).teacherId,'ERIKA');
+});
+test('nombres similares y evidencia de archivo solo proponen candidatos', () => {
+  const teachers=[reference(),reference({id:'OTRA',name:'Erika López Gómez',identifications:['456']})];
+  assert.equal(E.identify(document({identification:null,teacherName:'Erika Lopez'}),teachers).teacherId,null);
+  assert.equal(E.identify(document({identification:null,teacherName:null}),teachers,'cuenta_Erika_Lopez.pdf').teacherId,null);
+});
+test('identificación contradictoria bloquea la asignación', () => {
+  const result=E.identify(document({teacherName:'Otra Profesora',identification:'123'}),[reference()]);
+  assert.equal(result.teacherId,null); assert.equal(result.code,'IDENTIFICACION_CONTRADICTORIA');
+  assert.equal(E.identify(document({identification:'999'}),[reference()]).code,'IDENTIFICACION_CONTRADICTORIA');
+});
+test('alias manual confirmado se reutiliza y puede corregirse', () => {
+  assert.equal(E.identify(document({identification:null,teacherName:'Erika Lopez'}),[reference()],'',{'ERIKA LOPEZ':'ERIKA'}).teacherId,'ERIKA');
+});
+test('dos filas no pueden consumir el mismo registro de RIP', () => {
+  const r=E.reconcile(document({classes:[line(),line()],declaredCount:2,total:72000}),reference(),period);
+  assert.equal(r.matches.filter(m=>m.ripIndex===0).length,1); // only the unmatched RIP evidence row
+  assert.equal(r.matches.filter(m=>m.line!==null && m.ripIndex!==null).length,0);
+  assert.ok(codes(r).includes('CLASE_DUPLICADA'));
+});
+test('asociación manual uno a uno conserva las diferencias de dinero', () => {
+  const doc=document({classes:[line({service:'Danza U.',amount:44000})],total:44000});
+  const r=E.reconcile(doc,reference(),period,{links:{0:0}});
+  assert.equal(r.matches[0].ripIndex,0); assert.ok(codes(r).includes('VALOR_DIFERENTE')); assert.ok(codes(r).includes('SERVICIO_DIFERENTE'));
+});
+test('excepciones tienen motivo y no transforman el resultado en coincidencia exacta', () => {
+  const r=E.reconcile(document({signaturePresent:null}),reference(),period,{exceptions:{'FIRMA_NO_CONFIRMADA::':{reason:'Firma verificada en original',email:'admin'}}});
+  assert.equal(r.status,'Con excepciones'); assert.ok(r.alerts[0].resolution);
+});
+test('cuenta duplicada y consecutivo repetido generan bloqueo', () => {
+  const r=E.reconcile(document(),reference(),period,{duplicateHash:true,duplicateNumber:true});
+  assert.ok(codes(r).includes('DOCUMENTO_DUPLICADO')); assert.ok(codes(r).includes('CONSECUTIVO_REPETIDO'));
+});
+test('jornada fija no se transforma en pago por horas', () => {
+  const ref=reference({classes:[line({amount:150000,rate:null,special:true})],total:150000});
+  const r=E.reconcile(document({classes:[line({amount:150000,rate:null})],total:150000,totalWords:'ciento cincuenta mil pesos'}),ref,period);
+  assert.equal(r.difference,0); assert.ok(codes(r).includes('JORNADA_ESPECIAL')); assert.ok(!codes(r).includes('VALOR_DIFERENTE'));
+});
+test('cuenta de docente sin registros liquidables necesita revisión', () => {
+  assert.ok(codes(E.reconcile(document(),reference({classes:[],total:0}),period)).includes('SIN_REGISTROS_LIQUIDABLES'));
+});
+test('caso Erika: 13 clases y $500.000 conserva 19/09 y detecta cruce, duración y asistencia', () => {
+  const classes=Array.from({length:13},(_,i)=>line({date:'2026-11-'+String(i+1).padStart(2,'0'),amount:i<9?36000:44000,rate:i<9?36000:44000}));
+  classes[0].date='19/09/2026'; classes[10].date='2026-11-12'; classes[10].start='09:30';classes[10].end='10:30';
+  classes[1].end='11:00';classes[1].durationMinutes=120;classes[2].attendance='Inasistencia estudiante';
+  const doc=document({classes,declaredCount:13,total:500000,totalWords:'quinientos mil pesos'});
+  const r=E.reconcile(doc,reference({classes:classes.map(l=>({...l,date:E.date(l.date)==='2026-09-19'?'2026-11-19':l.date})),total:500000}),period);
+  assert.equal(r.difference,0);assert.ok(codes(r).includes('FECHA_FUERA_PERIODO'));assert.ok(codes(r).includes('CRUCE_HORARIOS'));
+  assert.ok(codes(r).includes('INASISTENCIA_ESTUDIANTE'));assert.equal(doc.classes[0].date,'19/09/2026');assert.notEqual(r.status,'Coincide');
+});
+test('validación de esquema rechaza tipos, campos y omisiones', () => {
+  S.validate(document()); assert.throws(()=>S.validate({...document(),extra:'x'})); assert.throws(()=>S.validate(document({total:'36000'})));
+  const d=document();delete d.signaturePresent;assert.throws(()=>S.validate(d));
+});
+test('total en letras se comprueba de forma determinística y conservadora', () => {
+  assert.equal(E.amountInWords('Quinientos mil pesos colombianos'),500000);
+  assert.equal(E.amountInWords('Un millón doscientos treinta y cuatro mil quinientos sesenta y siete pesos'),1234567);
+  assert.equal(E.amountInWords('dos dos pesos'),null);assert.equal(E.amountInWords('mil mil pesos'),null);
+  assert.ok(codes(E.reconcile(document({totalWords:'cuarenta mil pesos'}),reference(),period)).includes('TOTAL_LETRAS'));
+});
+test('mensajes solo incluyen las alertas explícitamente seleccionadas', () => {
+  const message=E.correctionMessage(document(),[{description:'Fecha fuera del periodo.'}]);
+  assert.ok(message.includes('- Fecha fuera del periodo.')); assert.ok(!message.includes('tarifa'));
+});
+test('horarios AM/PM y horas inválidas', () => {
+  assert.equal(E.time('9:30 p. m.'),1290);assert.equal(E.time('12:00 AM'),0);assert.equal(E.time('25:00'),null);assert.equal(E.time('13:00 PM'),null);
+});
