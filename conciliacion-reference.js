@@ -11,12 +11,15 @@ function conciliacionReference() {
       items.forEach((item, index) => {
         if (!item.jornada && item.qty === 0) return; // rows already deduplicated by the existing group calculator
         const meta = item.reference || {};
+        const fixed = item.jornada ? jornadas.find(j=>jornadaKeyFor(id,j)===item.jornadaKey) : null;
         const rate = tarifaFor(t.docente, category);
         classes.push({ id: meta.id || item.jornadaKey || key + ':' + index,
           date: ymd(item.fecha), service: meta.service || (item.jornada ? 'Jornada' : category),
-          start: meta.start || (minutesFromDate(item.fecha) === null ? null : String(item.fecha.getHours()).padStart(2, '0') + ':' + String(item.fecha.getMinutes()).padStart(2, '0')),
-          end: meta.end || null, durationMinutes: meta.durationMinutes ?? null,
+          start: item.jornada ? fixed?.desde || null : meta.start || (minutesFromDate(item.fecha) === null ? null : String(item.fecha.getHours()).padStart(2, '0') + ':' + String(item.fecha.getMinutes()).padStart(2, '0')),
+          end: item.jornada ? fixed?.hasta || null : meta.end || null, durationMinutes: meta.durationMinutes ?? null,
           modality: meta.modality || null, category, rate: item.jornada ? null : rate,
+          participantCount: meta.participantCount ?? null, sourceIds: meta.sourceIds || [],
+          attendanceVerified: false,
           quantity: item.qty, amount: item.jornada ? Number(item.valor || 0) + rate * item.qty : rate * item.qty,
           special: !!item.jornada, linkedClasses: item.clases?.map(c => ({ key: c.key, date: ymd(c.fecha), category: c.categoria })) || [],
           attendance: meta.attendance || null, notes: meta.notes || null });

@@ -103,3 +103,45 @@ test('mensajes solo incluyen las alertas explícitamente seleccionadas', () => {
 test('horarios AM/PM y horas inválidas', () => {
   assert.equal(E.time('9:30 p. m.'),1290);assert.equal(E.time('12:00 AM'),0);assert.equal(E.time('25:00'),null);assert.equal(E.time('13:00 PM'),null);
 });
+test('nombre completo identifica un nombre RIP más corto solo si es único',()=>{
+  const teachers=[reference({name:'Erika Tatiana López',identifications:[]})];
+  assert.equal(E.identify(document(),teachers).teacherId,'ERIKA');
+  assert.equal(E.identify(document(),teachers.concat(reference({id:'OTHER',name:'Erika López',identifications:[]}))).teacherId,null);
+});
+test('una identidad sin clases no oculta otra variante del nombre con registros',()=>{
+  const teachers=[reference({id:'FULL',name:'Tania Isabel Gómez Gómez',classes:[],total:0}),reference({id:'SHORT',name:'Isabel Gómez Gómez'})];
+  const r=E.identify({teacherName:'Tania Isabel Gómez Gómez'},teachers);
+  assert.equal(r.teacherId,null);assert.equal(r.code,'IDENTIDAD_AMBIGUA');assert.ok(r.candidates.includes('SHORT'));
+});
+test('prefijos y etiquetas del servicio no impiden comparar fecha y valor',()=>{
+  const doc=document({classes:[line({service:'Piano',amount:36000})]});
+  const ref=reference({classes:[line({service:'MS: Piano (Personalizada)',amount:30000,rate:30000,category:'MS P',participantCount:1})],total:30000});
+  const r=E.reconcile(doc,ref,period);
+  assert.equal(r.matches[0].ripIndex,0);assert.ok(codes(r).includes('VALOR_DIFERENTE'));assert.ok(!codes(r).includes('SERVICIO_DIFERENTE'));
+  assert.match(r.alerts.find(a=>a.code==='VALOR_DIFERENTE').description,/36.000/);
+});
+test('misma fecha y hora compara importes aunque los servicios requieran confirmación',()=>{
+  const r=E.reconcile(document({classes:[line({service:'Kick Boxing',amount:44000})]}),reference({classes:[line({service:'MH Taller Empresarial',amount:36000})]}),period);
+  assert.equal(r.matches[0].ripIndex,0);assert.ok(codes(r).includes('SERVICIO_DIFERENTE'));assert.ok(codes(r).includes('VALOR_DIFERENTE'));
+});
+test('fecha diferente solo sugiere registro sin consumirlo ni corregirla',()=>{
+  const doc=document({classes:[line({date:'2026-09-19'})]});
+  const r=E.reconcile(doc,reference({classes:[line({date:'2026-11-19'})]}),period);
+  assert.equal(r.matches[0].ripIndex,null);assert.equal(r.matches[0].suggestedRipIndex,0);
+  assert.ok(codes(r).includes('POSIBLE_FECHA_DIFERENTE'));assert.ok(codes(r).includes('RIP_SIN_COBRAR'));assert.equal(doc.classes[0].date,'2026-09-19');
+});
+test('cambio de hora no impide detectar la diferencia con el mismo servicio y fecha',()=>{
+  const r=E.reconcile(document({classes:[line({start:'09:30'})]}),reference(),period);
+  assert.equal(r.matches[0].ripIndex,0);assert.ok(codes(r).includes('HORARIO_DIFERENTE'));
+});
+test('clasificación grupal declarada se contrasta con integrantes y tarifa del profe',()=>{
+  const r=E.reconcile(document({classes:[line({classType:'Grupal',amount:44000,rate:44000})]}),
+    reference({classes:[line({category:'MS P',participantCount:1,amount:36000,rate:36000})]}),period);
+  assert.ok(codes(r).includes('CLASIFICACION_DIFERENTE'));assert.ok(codes(r).includes('TARIFA_DIFERENTE'));
+});
+test('dos bloques explícitos se proponen como agrupación sin inventar sobrecobro',()=>{
+  const d=document({total:112000,classes:[line({start:'08:30',end:'12:00',amount:112000,rate:112000,notes:'Clase dividida en dos bloques'})]});
+  const r=E.reconcile(d,reference({total:112000,classes:[line({start:'08:30',amount:56000}),line({start:'10:30',amount:56000})]}),period);
+  assert.ok(codes(r).includes('AGRUPACION_PENDIENTE'));assert.ok(!codes(r).includes('VALOR_DIFERENTE'));
+  assert.equal(r.matches[0].ripIndex,null);assert.equal(r.matches[0].suggestedRipIndices.length,2);
+});

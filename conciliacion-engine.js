@@ -4,10 +4,19 @@
   else root.ConciliacionEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) < 0.005;
+  const cop = n => finite(n) ? '$' + n.toLocaleString('es-CO') : 'sin determinar';
+  function nameContains(a, b) {
+    const x = new Set(norm(a).split(' ').filter(Boolean)), y = new Set(norm(b).split(' ').filter(Boolean));
+    return Math.min(x.size, y.size) >= 2 && ([...x].every(t => y.has(t)) || [...y].every(t => x.has(t)));
+  }
+  function serviceKey(value) {
+    return norm(value).replace(/\b(MS|MH|MV|ME|MUSICALA|PERSONALIZADO|PERSONALIZADA|PERSONALIZADOS|PERSONALIZADAS|INDIVIDUAL|GRUPAL)\b/g, '').replace(/\s+/g,' ').trim();
+  }
+  const sameService = (a,b) => !!serviceKey(a) && serviceKey(a) === serviceKey(b);
   function date(value) {
     const s = String(value ?? '').trim();
     let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -46,9 +55,26 @@
     if (id && byName.length === 1 && byName[0].identifications?.length &&
       !byName[0].identifications.some(n => norm(n).replace(/ /g, '') === id))
       return { teacherId: null, code: 'IDENTIFICACION_CONTRADICTORIA', candidates: [byName[0].id] };
-    if (byName.length === 1 && byId.length === 0) return { teacherId: byName[0].id, code: null, candidates: [byName[0].id] };
+    const contained = name ? teachers.filter(t => [t.name,...(t.aliases || [])].some(n => nameContains(name,n))) : [];
     const aliasId = aliases[name];
-    if (!id && aliasId && teachers.some(t => t.id === aliasId)) return { teacherId: aliasId, code: null, candidates: [aliasId] };
+    const alias = teachers.find(t=>t.id===aliasId);
+    if (alias) {
+      if (id && alias.identifications?.length && !alias.identifications.some(n=>norm(n).replace(/ /g,'')===id))
+        return {teacherId:null,code:'IDENTIFICACION_CONTRADICTORIA',candidates:[alias.id]};
+      return {teacherId:alias.id,code:null,candidates:[alias.id]};
+    }
+    if (byName.length === 1 && byId.length === 0) {
+      const alternatives = contained.filter(t => t.id !== byName[0].id && (t.classes?.length || t.total));
+      if (!byName[0].classes?.length && !byName[0].total && alternatives.length)
+        return {teacherId:null,code:'IDENTIDAD_AMBIGUA',candidates:[byName[0].id,...alternatives.map(t=>t.id)]};
+      return { teacherId: byName[0].id, code: null, candidates: [byName[0].id] };
+    }
+    if (!byName.length && contained.length === 1) {
+      const t = contained[0];
+      if (id && t.identifications?.length && !t.identifications.some(n => norm(n).replace(/ /g,'') === id))
+        return {teacherId:null,code:'IDENTIFICACION_CONTRADICTORIA',candidates:[t.id]};
+      return {teacherId:t.id,code:null,candidates:[t.id],method:'nombre y apellidos únicos'};
+    }
     const candidates = teachers.map(t => ({ id: t.id, score: Math.max(similarity(name, t.name), similarity(filename, t.name) * 0.7) }))
       .filter(t => t.score >= 0.35).sort((a, b) => b.score - a.score).map(t => t.id);
     return { teacherId: null, code: byName.length > 1 || byId.length > 1 || candidates.length ? 'IDENTIDAD_AMBIGUA' : 'DOCENTE_NO_IDENTIFICADO', candidates };
@@ -102,42 +128,87 @@
           alert('CRUCE_HORARIOS', 'Posible superposición de horarios con la fila ' + (j + 1) + '.', i);
       }
     });
-    const used = new Set(), proposals = lines.map((l, i) => {
+    const aggregates = lines.map(l=>{
+      if (!/BLOQUE|DIVID|DOS CLASES|2 CLASES/.test(norm(l.notes))) return null;
+      const a=time(l.start),b=time(l.end);
+      if(a===null||b===null||b<=a)return null;
+      const candidates=refs.map((r,j)=>({r,j})).filter(({r})=>!r.special && date(l.date)===date(r.date) &&
+        time(r.start)!==null && time(r.start)>=a && time(r.start)<b);
+      return candidates.length>1 && same(candidates.reduce((s,{r})=>s+r.amount,0),l.amount) ? candidates.map(x=>x.j) : null;
+    });
+    const used = new Set(), proposedAggregates = new Set(), proposals = lines.map((l, i) => {
       const manual = options.links?.[i];
       if (manual !== undefined && manual !== null) return [manual].filter(j => Number.isInteger(j) && j >= 0 && j < refs.length);
-      return refs.map((r, j) => ({ r, j })).filter(({ r }) => date(l.date) && date(l.date) === date(r.date) &&
-        norm(l.service) && norm(l.service) === norm(r.service) && time(l.start) !== null && time(l.start) === time(r.start)).map(x => x.j);
+      if(aggregates[i])return [];
+      const onDate = refs.map((r,j)=>({r,j})).filter(({r})=>date(l.date) && date(l.date)===date(r.date));
+      const atTime = onDate.filter(({r})=>time(l.start)!==null && time(l.start)===time(r.start));
+      const exact = atTime.filter(({r})=>sameService(l.service,r.service));
+      if (exact.length) return exact.map(x=>x.j);
+      if (atTime.length===1) return atTime.map(x=>x.j); // service differences remain explicit alerts
+      const byService = onDate.filter(({r})=>sameService(l.service,r.service));
+      if (byService.length===1) return byService.map(x=>x.j); // compare, never hide a different time
+      const fixed = onDate.filter(({r})=>r.special && /JORNADA/.test(norm([l.service,l.classType].join(' '))));
+      return fixed.length===1 ? fixed.map(x=>x.j) : [];
     });
     lines.forEach((l, i) => {
+      if(aggregates[i] && options.links?.[i]===undefined){
+        const indices=aggregates[i];indices.forEach(j=>proposedAggregates.add(j));
+        alert('AGRUPACION_PENDIENTE','La fila declara '+cop(l.amount)+' y describe bloques. Hay '+indices.length+' registros RIP en ese intervalo por '+cop(indices.reduce((s,j)=>s+refs[j].amount,0))+'. Revisa el desglose; no se asocian ni se consideran aprobados automáticamente.',i);
+        matches.push({line:i,ripIndex:null,suggestedRipIndices:indices,candidates:indices,status:'review'});return;
+      }
       const candidates = proposals[i], exact = candidates.filter(j => !used.has(j));
       // Reject shared candidates, rather than letting input order resolve a tie.
       const shared = exact.some(j => proposals.some((p, n) => n !== i && p.includes(j)));
       if (exact.length !== 1 || shared) {
-        const suggested = refs.map((r, j) => ({ j, score: date(l.date) === date(r.date) ? similarity(l.service, r.service) : 0 }))
-          .filter(x => x.score > 0).map(x => x.j);
-        alert(candidates.length || suggested.length ? 'ASOCIACION_AMBIGUA' : 'CLASE_SIN_RIP',
-          candidates.length || suggested.length ? 'Confirma la asociación de esta clase con RIP.' : 'La clase cobrada no tiene coincidencia comprobada en RIP.', i, null, 'error');
-        matches.push({ line: i, ripIndex: null, status: 'review', candidates: [...new Set([...candidates, ...suggested])] });
+        const ranked = refs.map((r,j)=>{
+          const sameDate = date(l.date) && date(l.date)===date(r.date);
+          const sameTime = time(l.start)!==null && time(l.start)===time(r.start);
+          const subject = sameService(l.service,r.service);
+          const sameDay = date(l.date) && date(r.date) && date(l.date).slice(-2)===date(r.date).slice(-2);
+          return {j,score:(sameDate?8:0)+(sameTime?4:0)+(subject?4:0)+(sameDay?2:0)};
+        }).filter(x=>x.score>=8).sort((a,b)=>b.score-a.score);
+        const suggested = ranked.map(x=>x.j);
+        const suggestedRipIndex = ranked.length && (ranked.length===1 || ranked[0].score>ranked[1].score) ? ranked[0].j : null;
+        const ambiguous = candidates.length || suggested.some(j=>date(l.date)===date(refs[j].date));
+        alert(ambiguous ? 'ASOCIACION_AMBIGUA' : 'CLASE_SIN_RIP',
+          ambiguous ? 'Confirma la asociación de esta clase con RIP.' : 'La clase cobrada no tiene coincidencia comprobada en RIP para esa fecha.', i, null, 'error');
+        if (suggestedRipIndex !== null && date(l.date) !== date(refs[suggestedRipIndex].date))
+          alert('POSIBLE_FECHA_DIFERENTE','Documento: '+l.date+'. Posible registro RIP: '+refs[suggestedRipIndex].date+'. Confirma la fecha; no se ha corregido ni asociado automáticamente.',i,suggestedRipIndex);
+        if (suggestedRipIndex !== null && time(l.start)!==null && time(refs[suggestedRipIndex].start)!==null && time(l.start)!==time(refs[suggestedRipIndex].start))
+          alert('POSIBLE_HORARIO_DIFERENTE','Inicio documento: '+l.start+'; posible registro RIP: '+refs[suggestedRipIndex].start+'. La asociación requiere confirmación.',i,suggestedRipIndex);
+        matches.push({ line: i, ripIndex: null, suggestedRipIndex, status: 'review', candidates: [...new Set([...candidates, ...suggested])] });
         return;
       }
       const j = exact[0], r = refs[j]; used.add(j);
       const before = alerts.length;
-      if (date(l.date) !== date(r.date)) alert('FECHA_DIFERENTE', 'La fecha difiere de RIP.', i, j);
-      if (norm(l.service) !== norm(r.service)) alert('SERVICIO_DIFERENTE', 'El servicio requiere confirmación administrativa.', i, j);
+      if (date(l.date) !== date(r.date)) alert('FECHA_DIFERENTE', 'Fecha documento: '+l.date+'; fecha RIP: '+r.date+'.', i, j);
+      if (!sameService(l.service,r.service) && !r.special) alert('SERVICIO_DIFERENTE', 'Servicio documento: '+(l.service||'no indicado')+'; RIP: '+r.service+'. Confirma que corresponde a la misma clase.', i, j);
+      if (time(r.start)!==null && time(l.start)!==null && time(l.start)!==time(r.start))
+        alert('HORARIO_DIFERENTE','Inicio documento: '+l.start+'; inicio RIP: '+r.start+'.',i,j);
+      if (time(r.end)!==null && time(l.end)!==null && time(l.end)!==time(r.end))
+        alert('HORARIO_DIFERENTE','Final documento: '+l.end+'; final RIP: '+r.end+'.',i,j);
       if (time(r.start) === null || time(r.end) === null) alert('RIP_INCOMPLETO', 'RIP no aporta todos los horarios para comprobar esta clase.', i, j);
-      else if (time(l.start) !== time(r.start) || time(l.end) !== time(r.end)) alert('HORARIO_DIFERENTE', 'El horario difiere de RIP.', i, j);
       if (finite(l.durationMinutes) && finite(r.durationMinutes) && l.durationMinutes !== r.durationMinutes) alert('DURACION_DIFERENTE', 'La duración difiere de RIP.', i, j);
       if (l.modality && r.modality && norm(l.modality) !== norm(r.modality)) alert('MODALIDAD_DIFERENTE', 'La modalidad difiere de RIP.', i, j);
-      if (!same(l.amount, r.amount)) alert('VALOR_DIFERENTE', 'El valor cobrado difiere del liquidado por el aplicativo.', i, j, 'error');
-      if (finite(l.rate) && finite(r.rate) && !same(l.rate, r.rate)) alert('TARIFA_DIFERENTE', 'La tarifa declarada difiere de RIP.', i, j, 'error');
-      if (r.special) alert('JORNADA_ESPECIAL', 'Jornada de valor fijo: revisar sus clases vinculadas.', i, j);
+      if (!same(l.amount, r.amount)) alert('VALOR_DIFERENTE', 'Documento: '+cop(l.amount)+'; RIP: '+cop(r.amount)+'; diferencia: '+(finite(l.amount)&&finite(r.amount)?cop(l.amount-r.amount):'sin determinar')+'.', i, j, 'error');
+      if (finite(l.rate) && finite(r.rate) && !same(l.rate, r.rate)) alert('TARIFA_DIFERENTE', 'Tarifa declarada: '+cop(l.rate)+'; tarifa de '+reference.name+' para '+r.category+': '+cop(r.rate)+'. Integrantes registrados: '+(r.participantCount??'sin determinar')+'.', i, j, 'error');
+      if (r.special) alert('JORNADA_ESPECIAL', 'Jornada del '+r.date+' por '+cop(r.amount)+': revisar sus clases vinculadas.', i, j);
+      const declaredType = norm([l.classType,l.modality].filter(Boolean).join(' '));
+      if (!r.special && /GRUPAL/.test(declaredType) && /^(MS|MH|MV) P$/.test(r.category))
+        alert('CLASIFICACION_DIFERENTE','Se declara grupal, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrante(s), usando la tarifa de este docente.',i,j,'error');
+      if (!r.special && /PERSONALIZAD|INDIVIDUAL/.test(declaredType) && /^(MS|MH|MV) G$/.test(r.category))
+        alert('CLASIFICACION_DIFERENTE','Se declara personalizada, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrantes registrados.',i,j,'error');
       if (r.attendance || r.notes) alert('NOVEDAD_RIP', 'RIP contiene novedades que requieren revisión; se conserva el valor liquidado.', i, j);
       matches.push({ line: i, ripIndex: j, status: alerts.length === before ? 'match' : 'difference', manual: options.links?.[i] !== undefined });
     });
     if (reference) {
-      refs.forEach((r, j) => { if (!used.has(j)) { alert('RIP_SIN_COBRAR', 'Registro liquidable de RIP sin clase cobrada asociada.', null, j, 'error'); matches.push({ line: null, ripIndex: j, status: 'missing' }); } });
+      refs.forEach((r, j) => { if (!used.has(j)) {
+        alert(proposedAggregates.has(j)?'RIP_AGRUPACION_PENDIENTE':'RIP_SIN_COBRAR',
+          proposedAggregates.has(j)?'Este registro puede estar incluido en una fila que agrupa bloques; confirma el desglose.':'Registro liquidable de RIP sin clase cobrada asociada.', null, j, 'error');
+        matches.push({ line: null, ripIndex: j, status: 'missing' });
+      } });
       if (lines.length !== refs.length) alert('CANTIDAD_RIP', 'La cantidad de clases difiere de los registros liquidables.', null, null, 'error');
-      if (!same(doc.total, reference.total)) alert('TOTAL_DIFERENTE', 'El total declarado difiere del total calculado por el aplicativo.', null, null, 'error');
+      if (!same(doc.total, reference.total)) alert('TOTAL_DIFERENTE', 'Total documento: '+cop(doc.total)+'; total RIP: '+cop(reference.total)+'; diferencia: '+(finite(doc.total)?cop(doc.total-reference.total):'sin determinar')+'.', null, null, 'error');
       if (!refs.length) alert('SIN_REGISTROS_LIQUIDABLES', 'El docente no tiene registros liquidables en el periodo.');
     }
     if (options.duplicateHash) alert('DOCUMENTO_DUPLICADO', 'Este archivo ya está registrado.', null, null, 'error');

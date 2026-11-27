@@ -500,6 +500,12 @@ function getFirestoreRows() {
   const docs = Array.from(firestoreDocsById.values());
   const ids = Array.from(firestoreDocsById.keys());
   const counts = participantCountsByClass(docs);
+  const sourceIdsByClass = new Map();
+  docs.forEach((obj, index) => {
+    const key = classCountKey(obj, isMusifamiliarRecord(obj));
+    if (!sourceIdsByClass.has(key)) sourceIdsByClass.set(key, []);
+    sourceIdsByClass.get(key).push(ids[index]);
+  });
   const countedGroupClasses = new Set();
 
   return docs.map((obj, index) => {
@@ -520,6 +526,8 @@ function getFirestoreRows() {
     // Evidence for reconciliation only; existing columns and liquidation remain unchanged.
     row._reference = {
       id: ids[index],
+      participantCount,
+      sourceIds: sourceIdsByClass.get(key) || [],
       service: norm(fieldFirst(obj, ["servicio", "Servicio", "F", "f"])) || null,
       start: norm(fieldFirst(obj, ["hora", "Hora", "horaInicio", "inicio", "startTime"])) || null,
       end: norm(fieldFirst(obj, ["horaFin", "horaFinal", "fin", "endTime"])) || null,
@@ -1326,6 +1334,7 @@ function calcularConDatos(data, options = {}) {
         qty: 1,
         valor: Number(jornada.valor || 0),
         jornada: jornadaLabel(jornada),
+        jornadaKey,
       });
 
       if (!byDoc.has(kdoc)) byDoc.set(kdoc, { docente: docenteDisplay, cats: {}, totalQty: 0, value: 0, fixedValue: 0 });

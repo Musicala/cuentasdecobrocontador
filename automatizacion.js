@@ -25,6 +25,11 @@ section.innerHTML = `
     <button class="ghost" id="autoBulk" type="button">Aprobar cuentas que coinciden</button>
   </div>
   <div class="auto-kpis" id="autoKpis"></div>
+  <details><summary>Consultar las clases y tarifas que tenemos en RIP</summary>
+    <p class="hint">Grupal: dos o más integrantes según la lógica actual del contador. Se usa la tarifa guardada para cada docente. Los integrantes registrados no acreditan por sí solos asistencia; las jornadas conservan su valor fijo.</p>
+    <label for="autoRipTeacher">Docente registrado</label><select id="autoRipTeacher"></select>
+    <div class="tableWrap"><table><thead><tr><th>Fecha RIP</th><th>Servicio</th><th>Hora</th><th>Integrantes RIP</th><th>Clasificación liquidada</th><th>Tarifa del docente</th><th>Cantidad O</th><th>Valor liquidado</th></tr></thead><tbody id="autoRipClasses"></tbody></table></div>
+  </details>
   <div class="auto-toolbar">
     <input id="autoSearch" aria-label="Buscar docente" placeholder="Buscar docente…">
     <select id="autoFilter" aria-label="Filtrar cuentas">
@@ -237,7 +242,17 @@ function draw() {
   const previous = $a('#autoAlertFilter').value;
   $a('#autoAlertFilter').innerHTML = '<option value="">Todos los tipos de alerta</option>' + types.map(c => '<option value="' + h(c) + '">' + h(c) + '</option>').join('');
   $a('#autoAlertFilter').value = types.includes(previous) ? previous : '';
+  const previousTeacher = $a('#autoRipTeacher').value;
+  const available = (snapshot?.teachers || []).filter(t=>t.classes.length);
+  $a('#autoRipTeacher').innerHTML = '<option value="">Selecciona un docente…</option>'+available.map(t=>'<option value="'+h(t.id)+'">'+h(t.name)+'</option>').join('');
+  $a('#autoRipTeacher').value = previousTeacher;
+  drawRipClasses();
   drawRows();
+}
+function drawRipClasses() {
+  const teacher = snapshot?.teachers.find(t=>t.id===$a('#autoRipTeacher').value);
+  $a('#autoRipClasses').innerHTML = teacher ? teacher.classes.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.start).localeCompare(String(b.start))).map(c=>
+    '<tr><td>'+h(c.date)+'</td><td>'+h(c.service)+'</td><td>'+h(c.start||'Sin hora')+'</td><td>'+h(c.participantCount??'Sin dato')+'</td><td>'+h(c.category)+'</td><td>'+h(c.special?'Jornada fija':c.rate==null?'Sin tarifa':money(c.rate))+'</td><td>'+h(c.quantity)+'</td><td>'+h(money(c.amount))+'</td></tr>').join('') : '<tr><td colspan="8">Selecciona un docente para consultar sus registros reales.</td></tr>';
 }
 function drawRows() {
   const filter = $a('#autoFilter').value, query = E.norm($a('#autoSearch').value), code = $a('#autoAlertFilter').value;
@@ -278,12 +293,13 @@ function renderDetail() {
     <details><summary>Información general extraída</summary><pre>${h(JSON.stringify(Object.fromEntries(Object.entries(doc).filter(([key]) => key !== 'classes')), null, 2))}</pre></details>
     <div id="autoOriginal"></div><div id="autoHistory"></div>
     <label for="autoTeacher">Docente confirmado</label>
+    ${!r.teacherId && r.identity?.candidates?.length ? '<p class="auto-alert">Confirma cuál de estos nombres corresponde al documento:</p><ul>'+r.identity.candidates.map(id=>{const t=teachers.find(t=>t.id===id);return t?'<li>'+h(t.name)+' · '+t.classes.length+' registros · '+h(money(t.total))+'</li>':'';}).join('')+'</ul>' : ''}
     <select id="autoTeacher"><option value="">Selecciona…</option>${teachers.map(t => '<option value="' + h(t.id) + '" ' + (r.teacherId === t.id ? 'selected' : '') + '>' + h(t.name) + '</option>').join('')}</select>
     <label><input type="checkbox" id="autoRemember">Recordar esta asociación de nombre para próximas cuentas</label>
     <label for="autoReason">Motivo u observación administrativa</label><textarea id="autoReason" maxlength="2000" placeholder="Describe la evidencia de la corrección, asociación o excepción."></textarea>
     <div class="auto-toolbar"><button data-action="assign" class="ghost">Confirmar docente</button><button data-action="note" class="ghost">Guardar observación</button></div>
     <h3>Alertas y evidencia</h3>
-    ${r.stale ? '<p class="auto-alert">La referencia de RIP cambió. La aprobación anterior requiere nueva revisión.</p>' : ''}
+    ${r.stale ? '<p class="auto-alert">Se muestra la comparación actual con RIP. Pulsa Volver a conciliar para guardar esta versión sin consumir OpenAI. La aprobación anterior requiere nueva revisión.</p>' : ''}
     <div id="autoAlerts">${r.result.alerts.map((a, index) => '<div class="auto-alert ' + (a.resolution ? 'resolved' : '') + '">' +
       '<label><input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '><b>' + h(a.code) + '</b> · ' + h(a.description) + '</label>' +
       (a.document?.page ? '<p>Página ' + h(a.document.page) + '</p>' : '') +
@@ -293,7 +309,7 @@ function renderDetail() {
     <div id="autoMessageBox" hidden><textarea id="autoMessage" readonly aria-label="Mensaje de corrección"></textarea><button data-action="copy" class="ghost">Copiar mensaje</button><button data-action="request" class="ghost">Registrar solicitud de corrección</button></div>
     <h3>Comparación de clases</h3>
     <label><input type="checkbox" id="autoOnlyIssues">Mostrar únicamente inconsistencias</label>
-    <div class="tableWrap"><table><thead><tr><th>Fecha</th><th>Servicio</th><th>Horario documento</th><th>Horario RIP</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
+    <div class="tableWrap"><table><thead><tr><th>Fecha documento</th><th>Fecha RIP</th><th>Servicio documento / RIP</th><th>Horario documento</th><th>Horario RIP</th><th>Integrantes RIP</th><th>Clasificación y tarifa del docente</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
     <button data-action="links" class="ghost">Guardar asociaciones de clases</button>
     <details><summary>Corregir extracción conservando el original</summary><p class="hint">Edita los datos JSON. Usa null para datos ausentes. El motivo es obligatorio.</p><textarea class="auto-json" id="autoCorrected" spellcheck="false" aria-label="Datos extraídos">${h(JSON.stringify(doc,null,2))}</textarea><button data-action="correct" class="ghost">Guardar corrección y conciliar</button></details>
     <label>Reemplazar por documento corregido<input type="file" id="autoReplacement" accept=".pdf,.docx,.jpg,.jpeg,.png"></label>
@@ -306,10 +322,14 @@ function renderDetail() {
 }
 function drawComparison() {
   const r = selected, doc = r.corrected || r.original, refs = r.reference?.classes || [], only = $a('#autoOnlyIssues').checked;
-  $a('#autoComparison').innerHTML = r.result.matches.filter(m => !only || m.status !== 'match').map(m => {
-    const d = m.line === null ? null : doc.classes[m.line], rip = m.ripIndex === null ? null : refs[m.ripIndex];
-    return '<tr><td>' + h(d?.date || rip?.date) + '</td><td>' + h(d?.service || rip?.service) + '</td><td>' + h(d ? (d.start || '?') + '–' + (d.end || '?') : '—') +
-      '</td><td>' + h(rip ? (rip.start || '?') + '–' + (rip.end || '?') : '—') + '</td><td>' + (d?.amount == null ? '—' : h(money(d.amount))) +
+  $a('#autoComparison').innerHTML = r.result.matches.filter(m => !only || m.status !== 'match' || pending(r).some(a=>a.line===m.line && m.line!==null)).map(m => {
+    const d = m.line === null ? null : doc.classes[m.line], suggested = m.ripIndex === null && (m.suggestedRipIndex != null || m.suggestedRipIndices?.length);
+    const grouped = (m.suggestedRipIndices||[]).map(j=>refs[j]).filter(Boolean);
+    const rip = grouped.length ? {date:[...new Set(grouped.map(c=>c.date))].join(', '),service:grouped.map(c=>c.service).join(' + '),
+      start:grouped.map(c=>c.start||'?').join(' + '),end:null,category:'Bloques por confirmar',rate:null,amount:grouped.reduce((s,c)=>s+c.amount,0)}
+      : refs[m.ripIndex ?? m.suggestedRipIndex] || null;
+    return '<tr><td>' + h(d?.date||'—') + '</td><td>' + h(rip?.date||'—')+(suggested?'<br><b>Propuesta sin confirmar</b>':'')+'</td><td>' + h(d?.service||'Sin indicar')+'<br>RIP: '+h(rip?.service||'Sin asociación') + '</td><td>' + h(d ? (d.start || '?') + '–' + (d.end || '?') : '—') +
+      '</td><td>' + h(rip ? (rip.start || '?') + '–' + (rip.end || '?') : '—') + '</td><td>'+h(rip?.participantCount??'—')+'</td><td>'+h(rip?.category||'—')+'<br>'+h(rip?.special?'Jornada fija':rip?.rate==null?'Sin tarifa':money(rip.rate))+'</td><td>' + (d?.amount == null ? '—' : h(money(d.amount))) +
       '</td><td>' + (rip?.amount == null ? '—' : h(money(rip.amount))) + '</td><td>' + (d?.amount != null && rip?.amount != null ? h(money(d.amount - rip.amount)) : '—') +
       '</td><td>' + h({ match:'Coincide',difference:'Con diferencias',review:'Por confirmar',missing:'RIP sin cobrar' }[m.status]) +
       (m.line === null ? '' : '<select aria-label="Asociar clase ' + (m.line + 1) + '" data-line="' + m.line + '"><option value="">Sin asociación manual</option>' +
@@ -391,6 +411,7 @@ $a('#autoQueue').onclick = async event => {
   } catch (error) { status(error.message); }
 };
 $a('#autoRows').onclick = event => { const button = event.target.closest('[data-detail]'); if (button) showDetail(button.dataset.detail); };
+$a('#autoRipTeacher').onchange = drawRipClasses;
 $a('#autoRefresh').onclick = () => refresh().catch(() => {});
 $a('#autoProcess').onclick = () => processQueue();
 $a('#autoRetry').onclick = () => processQueue(true);
