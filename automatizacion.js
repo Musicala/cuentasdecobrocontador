@@ -78,9 +78,17 @@ function period() {
 const periodKey = p => p.from + '/' + p.to;
 const status = message => { $a('#autoStatus').textContent = message; };
 const pending = r => r.result?.alerts.filter(a => !a.resolution && a.severity!=='info') || [];
-function state(r) { return r.stale ? 'Desactualizada · requiere revisión' : r.approved ? 'Aprobado' : r.result?.status || 'Sin cuenta de cobro'; }
+function financialMatch(r) {
+  const result=r.result,doc=r.corrected||r.original;
+  return !!r.teacherId && !!result && (!r.stale||r.preview===true) &&
+    Number.isFinite(result.documentTotal) && Number.isFinite(result.ripTotal) &&
+    Math.abs(result.documentTotal-result.ripTotal)<0.005 &&
+    Number.isInteger(result.documentCount) && result.documentCount===result.ripCount &&
+    (!Number.isFinite(doc?.declaredCount)||doc.declaredCount===result.documentCount);
+}
+function state(r) { return r.approved&&!r.stale ? 'Aprobado' : financialMatch(r) ? 'Valor y clases coinciden' : r.stale ? 'Desactualizada · requiere revisión' : r.result?.status || 'Sin cuenta de cobro'; }
 function badge(r) {
-  const text = state(r), cls = r.stale ? 'alert' : r.approved || text === 'Coincide' ? 'match' : text === 'No coincide' ? 'error' : text.includes('alertas') || text.includes('excepciones') ? 'alert' : '';
+  const text = state(r), cls = financialMatch(r)||r.approved&&!r.stale ? 'match' : r.stale ? 'alert' : text === 'Coincide' ? 'match' : text === 'No coincide' ? 'error' : text.includes('alertas') || text.includes('excepciones') ? 'alert' : '';
   return '<span class="auto-state ' + cls + '">' + h(text) + '</span>';
 }
 async function call(data) {
@@ -227,7 +235,7 @@ function draw() {
   const kpis = [
     ['Docentes con liquidación', snapshot?.teachers.filter(t => t.classes.length || t.total).length || 0], ['Cuentas recibidas', accounts.length],
     ['Pendientes de recibir', (snapshot?.teachers || []).filter(t => (t.classes.length || t.total) && !received.has(t.id)).length],
-    ['Coinciden', accounts.filter(r => r.result.status === 'Coincide' && !r.stale).length],
+    ['Valor y clases coinciden', accounts.filter(financialMatch).length],
     ['Con alertas', accounts.filter(r => pending(r).length || r.stale).length],
     ['No coinciden', accounts.filter(r => r.result.status === 'No coincide').length],
     ['Aprobadas', accounts.filter(r => r.approved && !r.stale).length],
@@ -258,7 +266,7 @@ function drawRows() {
   const filter = $a('#autoFilter').value, query = E.norm($a('#autoSearch').value), code = $a('#autoAlertFilter').value;
   const rows = allRows().filter(r => (!query || E.norm(r.displayName).includes(query)) && (!code || pending(r).some(a => a.code === code)) &&
     (filter === 'all' || filter === 'missing' && !r.id || filter === 'unknown' && r.id && !r.teacherId ||
-      filter === 'alerts' && (pending(r).length || r.stale) || filter === 'match' && r.result?.status === 'Coincide' && !r.stale ||
+      filter === 'alerts' && (pending(r).length || r.stale) || filter === 'match' && financialMatch(r) ||
       filter === 'difference' && r.result?.status === 'No coincide' || filter === 'approved' && r.approved && !r.stale ||
       filter === 'pending' && r.id && (!r.approved || r.stale) || filter === 'money' && r.result?.difference != null && r.result.difference !== 0));
   const sort = $a('#autoSort').value;
