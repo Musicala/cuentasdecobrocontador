@@ -36,3 +36,13 @@ test('clasifica según integrantes de cada sesión y cuenta la grupal una sola v
  assert.deepEqual(Array.from(rows, r => r[15]), ['MS P', 'MS G', 'MS G']);
  assert.deepEqual(Array.from(rows, r => r[14]), [1, 1, 0]);
 });
+test('taller empresarial es grupal incluso con una sola fila y sin importar el prefijo', () => {
+ const c=app();
+ for(const servicio of ['MH Taller Empresarial','MS: Taller empresarial','MV Taller corporativo']){
+  c.record={servicio,clasificacion:'MH P'};
+  assert.equal(vm.runInContext('finalCategory(record,1)',c),'MS G');
+  assert.equal(vm.runInContext('finalCategory(record,3)',c),'MS G');
+ }
+ c.record={servicio:'MH: Guitarra',clasificacion:'MH G'};
+ assert.equal(vm.runInContext('finalCategory(record,1)',c),'MH P');
+});

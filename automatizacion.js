@@ -26,7 +26,7 @@ section.innerHTML = `
   </div>
   <div class="auto-kpis" id="autoKpis"></div>
   <details><summary>Consultar las clases y tarifas que tenemos en RIP</summary>
-    <p class="hint">Grupal: dos o más integrantes según la lógica actual del contador. Se usa la tarifa guardada para cada docente. Los integrantes registrados no acreditan por sí solos asistencia; las jornadas conservan su valor fijo.</p>
+    <p class="hint">Grupal: dos o más integrantes. Los talleres empresariales son grupales aunque RIP registre una sola fila y usan la tarifa grupal MS G de cada docente. Los integrantes registrados no acreditan por sí solos asistencia; las jornadas conservan su valor fijo.</p>
     <label for="autoRipTeacher">Docente registrado</label><select id="autoRipTeacher"></select>
     <div class="tableWrap"><table><thead><tr><th>Fecha RIP</th><th>Servicio</th><th>Hora</th><th>Integrantes RIP</th><th>Clasificación liquidada</th><th>Tarifa del docente</th><th>Cantidad O</th><th>Valor liquidado</th></tr></thead><tbody id="autoRipClasses"></tbody></table></div>
   </details>

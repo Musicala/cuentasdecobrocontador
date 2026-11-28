@@ -302,10 +302,20 @@ function declaredCategory(obj, participantCount = 1) {
   return base || "SIN_CATEGORIA";
 }
 
-// La tarifa grupal requiere al menos dos integrantes de la misma sesión.
-// Aplica también a categorías explícitas, pagos, talleres y filas antiguas.
+function isCorporateWorkshop(obj) {
+  const row = obj.row || obj.cells || obj.valores || obj.values || obj.data;
+  const values = ["servicio", "Servicio", "F", "f", "categoria", "Categoria", "clasificacion", "clasificación", "clasif"]
+    .map(field => upper(obj?.[field]));
+  if (Array.isArray(row)) values.push(upper(row[5]), upper(row[11]), upper(row[CFG.IDX.CAT]));
+  return values.some(value => /\bTALLER(?:ES)?\b/.test(value) && /\bEMPRESARIAL(?:ES)?\b|\bCORPORATIV[OA]S?\b/.test(value));
+}
+
+// Los talleres empresariales conservan la tarifa grupal MS G del docente,
+// incluso si el RIP representa al grupo con una sola fila.
+// Las demás clases requieren al menos dos integrantes para la modalidad grupal.
 function finalCategory(obj, participantCount = 1) {
   let category = declaredCategory(obj, participantCount);
+  if (category !== "MULTA" && isCorporateWorkshop(obj)) return "MS G";
   if (category === "SIN_CATEGORIA") {
     const row = obj.row || obj.cells || obj.valores || obj.values || obj.data;
     if (Array.isArray(row)) category = upper(row[CFG.IDX.CAT]) || category;
