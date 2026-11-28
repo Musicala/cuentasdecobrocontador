@@ -328,13 +328,34 @@ function finalCategory(obj, participantCount = 1) {
 
 function classCountKey(obj, forceComposite = false) {
   const unique = norm(fieldFirst(obj, ["K", "k", "classUniqueId", "claseId", "claseKey"]));
-  if (unique && !forceComposite) return unique;
+  const canonical = (fecha, servicio, hora, docente) => {
+    const day = parseDateFlexible(fecha);
+    const minute = minutesFromTime(norm(hora).replace(/[.\s]/g, ""));
+    const clock = minute === null ? keyDocente(hora) : String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0");
+    return [day ? ymd(day) : keyDocente(fecha), keyDocente(servicio), clock, keyDocente(docente)].join("|");
+  };
+  if (unique && !forceComposite) {
+    // Legacy composite keys and generated keys must use identical normalization.
+    // Opaque external IDs retain their exact spelling.
+    const parts = unique.split("|");
+    if (parts.length >= 4) return canonical(parts[0], parts.slice(1, -2).join("|"), parts.at(-2), parts.at(-1));
+    return unique;
+  }
 
   const docente = keyDocente(fieldFirst(obj, ["profesor", "Profesor", "docente", "Docente"]));
   const servicio = upper(fieldFirst(obj, ["servicio", "Servicio", "categoria", "Categoria"]));
   const fecha = norm(fieldFirst(obj, ["fecha", "Fecha", "fechaRaw", "FechaRaw"]));
   const hora = norm(fieldFirst(obj, ["hora", "Hora"]));
-  return `${fecha}|${servicio}|${hora}|${docente}`;
+  return canonical(fecha, servicio, hora, docente);
+}
+
+function isCanceledRecord(obj) {
+  const row = obj.row || obj.cells || obj.valores || obj.values || obj.data;
+  const tipo = upper(fieldFirst(obj, ["tipo", "Tipo"]) || (Array.isArray(row) ? row[2] : ""));
+  if (tipo && tipo !== "CLASE") return false;
+  const legacy = String(obj.comentario || "").split("·", 1)[0];
+  return [obj.wixStatus, obj.estado, obj.status, obj.estadoClase, legacy]
+    .some(value => /^(CANCELED|CANCELLED|CANCELAD[AO]|ANULAD[AO])$/.test(keyDocente(value)));
 }
 
 function isMusifamiliarRecord(obj) {
@@ -348,6 +369,7 @@ function isMusifamiliarRecord(obj) {
 function participantCountsByClass(docs) {
   const counts = new Map();
   for (const obj of docs) {
+    if (isCanceledRecord(obj)) continue;
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
     if (!key) continue;
     counts.set(key, (counts.get(key) || 0) + 1);
@@ -507,8 +529,9 @@ async function startFirestoreListener(filtros = null) {
 }
 
 function getFirestoreRows() {
-  const docs = Array.from(firestoreDocsById.values());
-  const ids = Array.from(firestoreDocsById.keys());
+  const entries = Array.from(firestoreDocsById.entries()).filter(([,obj]) => !isCanceledRecord(obj));
+  const docs = entries.map(([,obj]) => obj);
+  const ids = entries.map(([id]) => id);
   const counts = participantCountsByClass(docs);
   const sourceIdsByClass = new Map();
   docs.forEach((obj, index) => {
@@ -1207,7 +1230,7 @@ function calcularConDatos(data, options = {}) {
     let dropBadDate = 0;
     let dropOutRange = 0;
 
-    if (!data.length) throw new Error("La colección de Firebase está vacía.");
+    if (!data.length && !firestoreLoaded) throw new Error("La colección de Firebase está vacía.");
 
     el.kpiFilas.textContent = String(data.length);
 

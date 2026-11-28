@@ -46,3 +46,21 @@ test('taller empresarial es grupal incluso con una sola fila y sin importar el p
  c.record={servicio:'MH: Guitarra',clasificacion:'MH G'};
  assert.equal(vm.runInContext('finalCategory(record,1)',c),'MH P');
 });
+test('identificadores compuestos normalizan mayúsculas tildes fecha y hora',()=>{
+ const c=app();c.rows=[
+ {classUniqueId:'2026-11-05|ms: musikids - artes plasticas|18:00|leydy diaz'},
+ {fecha:'05/11/2026',hora:'6:00 p. m.',servicio:'MS: Musikids - Artes plásticas',profesor:'Leydy Díaz'}
+ ];
+ assert.equal(vm.runInContext('classCountKey(rows[0])',c),vm.runInContext('classCountKey(rows[1])',c));
+});
+test('canceladas explícitas se excluyen sin interpretar observaciones como cancelación',()=>{
+ const c=app();c.rows=[
+ {tipo:'Clase',comentario:'CANCELED · [OBJECT OBJECT]'},
+ {tipo:'Clase',wixStatus:'CANCELLED'},
+ {tipo:'Clase',estado:'Cancelada'},
+ {tipo:'Clase',comentario:'No cancelada'},
+ {tipo:'Pago',estado:'Cancelado'},
+ {tipo:'Clase',comentario:'No avisó con anticipación de la cancelación'}
+ ];
+ assert.deepEqual(Array.from(vm.runInContext('rows.map(isCanceledRecord)',c)),[true,true,true,false,false,false]);
+});

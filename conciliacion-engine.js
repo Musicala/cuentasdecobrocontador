@@ -4,7 +4,7 @@
   else root.ConciliacionEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = '1.2.1';
+  const VERSION = '1.3.0';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) < 0.005;
@@ -196,6 +196,7 @@
       if (!same(l.amount, r.amount)) alert('VALOR_DIFERENTE', 'Documento: '+cop(l.amount)+'; RIP: '+cop(r.amount)+'; diferencia: '+(finite(l.amount)&&finite(r.amount)?cop(l.amount-r.amount):'sin determinar')+'.', i, j, 'error');
       if (finite(l.rate) && finite(r.rate) && !same(l.rate, r.rate)) alert('TARIFA_DIFERENTE', 'Tarifa declarada: '+cop(l.rate)+'; tarifa de '+reference.name+' para '+r.category+': '+cop(r.rate)+'. Integrantes registrados: '+(r.participantCount??'sin determinar')+'.', i, j, 'error');
       if (r.special) alert('JORNADA_ESPECIAL', 'Se aplicó la jornada configurada del '+r.date+' por '+cop(r.amount)+', sin modificar su valor fijo.', i, j,'info');
+      if (r.unlinkedJornada) alert('JORNADA_SIN_REGISTROS','Esta jornada está configurada por '+cop(r.amount)+' pero no tiene clases activas vinculadas en RIP. Revisa la configuración de Jornadas.',i,j);
       const declaredType = norm([l.classType,l.modality].filter(Boolean).join(' '));
       if (!r.special && /GRUPAL/.test(declaredType) && /^(MS|MH|MV) P$/.test(r.category))
         alert('CLASIFICACION_DIFERENTE','Se declara grupal, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrante(s), usando la tarifa de este docente.',i,j,'error');
@@ -206,8 +207,9 @@
     });
     if (reference) {
       refs.forEach((r, j) => { if (!used.has(j)) {
-        alert(proposedAggregates.has(j)?'RIP_AGRUPACION_PENDIENTE':'RIP_SIN_COBRAR',
-          proposedAggregates.has(j)?'Este registro puede estar incluido en una fila que agrupa bloques; confirma el desglose.':'Registro liquidable de RIP sin clase cobrada asociada.', null, j, 'error');
+        alert(r.unlinkedJornada?'JORNADA_SIN_REGISTROS':proposedAggregates.has(j)?'RIP_AGRUPACION_PENDIENTE':'RIP_SIN_COBRAR',
+          r.unlinkedJornada?'Jornada configurada del '+r.date+' por '+cop(r.amount)+' sin clases activas vinculadas. Revisa Jornadas; no es una clase activa de RIP.':
+          proposedAggregates.has(j)?'Este registro puede estar incluido en una fila que agrupa bloques; confirma el desglose.':'Registro liquidable de RIP sin clase cobrada asociada.', null, j, r.unlinkedJornada?'warning':'error');
         matches.push({ line: null, ripIndex: j, status: 'missing' });
       } });
       if (lines.length !== refs.length) alert('CANTIDAD_RIP', 'La cantidad de clases difiere de los registros liquidables.', null, null, 'error');

@@ -14,7 +14,8 @@ function conciliacionReference() {
         const fixed = item.jornada ? jornadas.find(j=>jornadaKeyFor(id,j)===item.jornadaKey) : null;
         const rate = tarifaFor(t.docente, category);
         classes.push({ id: meta.id || item.jornadaKey || key + ':' + index,
-          date: ymd(item.fecha), service: meta.service || (item.jornada ? 'Jornada' : category),
+          date: ymd(item.fecha), service: meta.service || (item.jornada ? (item.clases?.length ? 'Jornada' : 'Jornada configurada sin clases RIP') : category),
+          origin: item.jornada ? 'jornada_configurada' : 'registro', unlinkedJornada: !!item.jornada && !item.clases?.length,
           start: item.jornada ? fixed?.desde || null : meta.start || (minutesFromDate(item.fecha) === null ? null : String(item.fecha.getHours()).padStart(2, '0') + ':' + String(item.fecha.getMinutes()).padStart(2, '0')),
           end: item.jornada ? fixed?.hasta || null : meta.end || null, durationMinutes: meta.durationMinutes ?? null,
           modality: meta.modality || null, category, rate: item.jornada ? null : rate,
