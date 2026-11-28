@@ -162,3 +162,37 @@ test('cantidad positiva de asistentes no es una novedad que deba justificarse',(
   const r=E.reconcile(document({classes:[line({attendance:'3',end:null})]}),reference({classes:[line({end:null})]}),period);
   assert.equal(r.status,'Coincide');assert.ok(!codes(r).includes('NOVEDAD_ASISTENCIA'));
 });
+test('personalizada sin horario equivale a MS P y se concilia por fecha y tarifa del docente',()=>{
+ const d=document({total:30000,totalWords:'treinta mil pesos',classes:[line({service:'Personalizada',modality:'Personalizada',start:null,end:null,amount:30000,rate:30000})]});
+ const r=E.reconcile(d,reference({total:30000,classes:[line({service:'MS: Canto (personalizada)',category:'MS P',rate:30000,amount:30000})]}),period);
+ assert.equal(r.matches[0].ripIndex,0);assert.equal(r.matches[0].status,'match');assert.equal(r.status,'Coincide');
+ assert.ok(!codes(r).includes('SERVICIO_DIFERENTE'));assert.equal(d.classes[0].start,null);
+});
+test('clases de música sin horario se asocia a la única fecha y valor compatibles',()=>{
+ const r=E.reconcile(document({classes:[line({service:'Clases de música',modality:null,start:null,end:null})]}),
+ reference({classes:[line({service:'MS: Canto (personalizada)',category:'MS P'})]}),period);
+ assert.equal(r.matches[0].status,'match');assert.equal(r.matches[0].ripIndex,0);assert.ok(!codes(r).includes('DATOS_INCOMPLETOS'));
+});
+test('misma fecha distingue grupal y personalizada por clasificación y valor',()=>{
+ const d=document({declaredCount:2,total:80000,totalWords:'ochenta mil pesos',classes:[
+ line({service:'Personalizada',modality:null,start:null,end:null}),line({service:'Grupal',modality:null,start:null,end:null,amount:44000,rate:44000})]});
+ const r=E.reconcile(d,reference({total:80000,classes:[
+ line({service:'MS: Piano',category:'MS P'}),line({service:'MS: Canto',category:'MS G',amount:44000,rate:44000})]}),period);
+ assert.equal(r.matches.filter(m=>m.line!==null&&m.ripIndex!==null).length,2);assert.equal(new Set(r.matches.map(m=>m.ripIndex)).size,2);
+});
+test('valor por sí solo no asocia una fecha distinta ni dos candidatos equivalentes',()=>{
+ const d=document({classes:[line({service:'Personalizada',start:null,end:null})]});
+ const r=E.reconcile(d,reference({classes:[line({category:'MS P'}),line({category:'MS P',service:'MS: Piano'})]}),period);
+ assert.equal(r.matches[0].ripIndex,null);assert.ok(codes(r).includes('ASOCIACION_AMBIGUA'));
+ const other=E.reconcile(d,reference({classes:[line({category:'MS P',date:'2026-11-13'})]}),period);
+ assert.equal(other.matches[0].ripIndex,null);
+});
+test('una tarifa diferente sigue siendo inconsistencia aunque la fecha sea única',()=>{
+ const r=E.reconcile(document({classes:[line({service:'Personalizada',start:null,end:null,amount:44000,rate:44000})],total:44000}),
+ reference({classes:[line({category:'MS P'})]}),period);
+ assert.equal(r.matches[0].ripIndex,0);assert.ok(codes(r).includes('VALOR_DIFERENTE'));assert.ok(codes(r).includes('TARIFA_DIFERENTE'));
+});
+test('referencia genérica MS P conserva su tarifa sin exigir un instrumento',()=>{
+ const r=E.reconcile(document({classes:[line({service:'Piano',start:null,end:null})]}),reference({classes:[line({service:'MS P',category:'MS P'})]}),period);
+ assert.equal(r.matches[0].ripIndex,0);assert.equal(r.matches[0].status,'match');assert.ok(!codes(r).includes('SERVICIO_DIFERENTE'));
+});

@@ -4,7 +4,7 @@
   else root.ConciliacionEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) < 0.005;
@@ -17,6 +17,27 @@
     return norm(value).replace(/\b(MS|MH|MV|ME|MUSICALA|PERSONALIZADO|PERSONALIZADA|PERSONALIZADOS|PERSONALIZADAS|INDIVIDUAL|GRUPAL)\b/g, '').replace(/\s+/g,' ').trim();
   }
   const sameService = (a,b) => !!serviceKey(a) && serviceKey(a) === serviceKey(b);
+  function declaredModality(line) {
+    const text=norm([line.service,line.modality,line.classType].filter(Boolean).join(' '));
+    const explicit=text.match(/\b(MS|MH|MV)\s+([PG])\b/);
+    const families=new Set();
+    if(/\bMH\b|HOGAR|DOMICILIO/.test(text))families.add('MH');
+    if(/\bMV\b|VIRTUAL/.test(text))families.add('MV');
+    if(/\bMS\b|MSEDE|\bSEDE\b/.test(text))families.add('MS');
+    const p=/PERSONALIZAD|INDIVIDUAL/.test(text)||explicit?.[2]==='P';
+    const g=/GRUPAL|COLECTIV/.test(text)||explicit?.[2]==='G';
+    return {family:families.size===1?[...families][0]:null,type:p!==g?(p?'P':'G'):null,conflict:families.size>1||p&&g};
+  }
+  function genericService(line) {
+    const text=norm(line.service).replace(/\b(CLASES?|DE|LA|EL|MUSICA|MUSICAL|PERSONALIZAD[AO]S?|INDIVIDUAL(?:ES)?|GRUPAL(?:ES)?|COLECTIV[AO]S?|SEDE|MSEDE|HOGAR|VIRTUAL|PRESENCIAL|MS|MH|MV|P|G)\b/g,'').trim();
+    return !text;
+  }
+  function compatibleModality(line,record) {
+    const m=declaredModality(line),code=norm(record.category).match(/^(MS|MH|MV) ([PG])$/);
+    if(m.conflict)return false;
+    if(!code)return !m.type&&!m.family;
+    return (!m.family||m.family===code[1])&&(!m.type||m.type===code[2]);
+  }
   function date(value) {
     const s = String(value ?? '').trim();
     let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -107,7 +128,7 @@
       const d = date(l.date), a = time(l.start), b = time(l.end);
       if (!d) alert('FECHA_INVALIDA', 'Fecha ausente o inválida; se conserva el texto original.', i);
       else if (d < start || d > end) alert('FECHA_FUERA_PERIODO', 'La fecha ' + l.date + ' está fuera del periodo.', i, null, 'error');
-      if (!l.service || !finite(l.amount) || a === null) alert('DATOS_INCOMPLETOS', 'Faltan servicio, valor u hora de inicio de la clase.', i);
+      if ((!l.service&&!l.modality&&!l.classType) || !finite(l.amount)) alert('DATOS_INCOMPLETOS', 'Falta el servicio o tipo de clase, o su valor.', i);
       if (a !== null && b !== null && b <= a) alert('HORARIO_INCOHERENTE', 'La hora final debe ser posterior a la inicial.', i);
       if (a !== null && b !== null && finite(l.durationMinutes) && b - a !== l.durationMinutes) alert('DURACION_INTERNA', 'La duración declarada difiere del horario.', i);
       if (l.ambiguous) alert('INFORMACION_AMBIGUA', 'La extracción contiene información ambigua.', i);
@@ -148,6 +169,12 @@
       if (atTime.length===1) return atTime.map(x=>x.j); // service differences remain explicit alerts
       const byService = onDate.filter(({r})=>sameService(l.service,r.service));
       if (byService.length===1) return byService.map(x=>x.j); // compare, never hide a different time
+      if(genericService(l)||declaredModality(l).type||onDate.some(({r})=>genericService({service:r.service}))){
+        const compatible=onDate.filter(({r})=>!r.special&&compatibleModality(l,r)&&(genericService(l)||genericService({service:r.service})||sameService(l.service,r.service)));
+        const byAmount=compatible.filter(({r})=>same(l.amount,r.amount));
+        if(byAmount.length===1)return byAmount.map(x=>x.j);
+        if(compatible.length===1)return compatible.map(x=>x.j); // retain and report a monetary mismatch
+      }
       const fixed = onDate.filter(({r})=>r.special && /JORNADA/.test(norm([l.service,l.classType].join(' '))));
       return fixed.length===1 ? fixed.map(x=>x.j) : [];
     });
@@ -183,21 +210,29 @@
       const j = exact[0], r = refs[j]; used.add(j);
       const before = alerts.length;
       if (date(l.date) !== date(r.date)) alert('FECHA_DIFERENTE', 'Fecha documento: '+l.date+'; fecha RIP: '+r.date+'.', i, j);
-      if (!sameService(l.service,r.service) && !r.special) alert('SERVICIO_DIFERENTE', 'Servicio documento: '+(l.service||'no indicado')+'; RIP: '+r.service+'. Confirma que corresponde a la misma clase.', i, j);
+      if (!sameService(l.service,r.service) && !r.special) {
+        if((genericService(l)||genericService({service:r.service}))&&compatibleModality(l,r))
+          alert('SERVICIO_RESUMIDO','Se concilió automáticamente por fecha y los datos disponibles. RIP clasifica '+r.category+' con tarifa del docente '+cop(r.rate)+' y valor '+cop(r.amount)+'. Una descripción es general; no se inventó el instrumento ni el horario.',i,j,'info');
+        else alert('SERVICIO_DIFERENTE', 'Servicio documento: '+(l.service||'no indicado')+'; RIP: '+r.service+'. Confirma que corresponde a la misma clase.', i, j);
+      }
       if (time(r.start)!==null && time(l.start)!==null && time(l.start)!==time(r.start))
         alert('HORARIO_DIFERENTE','Inicio documento: '+l.start+'; inicio RIP: '+r.start+'.',i,j);
       if (time(r.end)!==null && time(l.end)!==null && time(l.end)!==time(r.end))
         alert('HORARIO_DIFERENTE','Final documento: '+l.end+'; final RIP: '+r.end+'.',i,j);
       if (time(r.start) === null && !r.special) alert('RIP_INCOMPLETO', 'RIP no aporta la hora de inicio para comprobar esta clase.', i, j);
-      if (time(r.end) === null || time(l.end) === null)
-        alert('HORARIO_PARCIAL','Fecha, inicio y valor se compararon con los datos disponibles. No se verificó la hora final porque no está registrada en ambos documentos; no es una diferencia de cobro.',i,j,'info');
+      if (time(r.end) === null || time(l.end) === null || time(l.start)===null)
+        alert('HORARIO_PARCIAL','Se compararon fecha, valor y los horarios disponibles. Los horarios faltantes permanecen sin verificar; no se completaron ni se trataron como una diferencia de cobro.',i,j,'info');
       if (finite(l.durationMinutes) && finite(r.durationMinutes) && l.durationMinutes !== r.durationMinutes) alert('DURACION_DIFERENTE', 'La duración difiere de RIP.', i, j);
-      if (l.modality && r.modality && norm(l.modality) !== norm(r.modality)) alert('MODALIDAD_DIFERENTE', 'La modalidad difiere de RIP.', i, j);
+      if (l.modality && r.modality && norm(l.modality) !== norm(r.modality) && !compatibleModality(l,r)) alert('MODALIDAD_DIFERENTE', 'La modalidad difiere de RIP.', i, j);
       if (!same(l.amount, r.amount)) alert('VALOR_DIFERENTE', 'Documento: '+cop(l.amount)+'; RIP: '+cop(r.amount)+'; diferencia: '+(finite(l.amount)&&finite(r.amount)?cop(l.amount-r.amount):'sin determinar')+'.', i, j, 'error');
       if (finite(l.rate) && finite(r.rate) && !same(l.rate, r.rate)) alert('TARIFA_DIFERENTE', 'Tarifa declarada: '+cop(l.rate)+'; tarifa de '+reference.name+' para '+r.category+': '+cop(r.rate)+'. Integrantes registrados: '+(r.participantCount??'sin determinar')+'.', i, j, 'error');
       if (r.special) alert('JORNADA_ESPECIAL', 'Se aplicó la jornada configurada del '+r.date+' por '+cop(r.amount)+', sin modificar su valor fijo.', i, j,'info');
       if (r.unlinkedJornada) alert('JORNADA_SIN_REGISTROS','Esta jornada está configurada por '+cop(r.amount)+' pero no tiene clases activas vinculadas en RIP. Revisa la configuración de Jornadas.',i,j);
       const declaredType = norm([l.classType,l.modality].filter(Boolean).join(' '));
+      const modality=declaredModality(l),family=norm(r.category).match(/^(MS|MH|MV) [PG]$/)?.[1];
+      if(modality.conflict)alert('MODALIDAD_AMBIGUA','El documento contiene indicaciones contradictorias de modalidad o tipo de clase.',i,j);
+      else if(!r.special&&modality.family&&family&&modality.family!==family)
+        alert('MODALIDAD_DIFERENTE','Modalidad documento: '+modality.family+'; clasificación RIP: '+r.category+'.',i,j,'error');
       if (!r.special && /GRUPAL/.test(declaredType) && /^(MS|MH|MV) P$/.test(r.category))
         alert('CLASIFICACION_DIFERENTE','Se declara grupal, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrante(s), usando la tarifa de este docente.',i,j,'error');
       if (!r.special && /PERSONALIZAD|INDIVIDUAL/.test(declaredType) && /^(MS|MH|MV) G$/.test(r.category))
