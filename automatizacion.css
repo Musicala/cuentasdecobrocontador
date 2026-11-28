@@ -27,6 +27,7 @@
 .auto-detail .auto-json { min-height:280px; font:12px monospace; }
 .auto-alert { padding:12px; margin:8px 0; border-left:4px solid #CE0071; background:#fff6fb; border-radius:8px; overflow-wrap:anywhere; }
 .auto-alert.resolved { border-color:#16a34a; background:#f0fdf4; }
+.auto-alert.informative { border-color:#94a3b8; background:#f8fafc; }
 .auto-alert input[type=checkbox], .auto-detail input[type=checkbox] { width:auto; margin-right:8px; }
 .auto-alert summary { cursor:pointer; margin-top:8px; }
 .auto-alert pre,.auto-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }

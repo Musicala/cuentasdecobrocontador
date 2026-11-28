@@ -145,3 +145,20 @@ test('dos bloques explícitos se proponen como agrupación sin inventar sobrecob
   assert.ok(codes(r).includes('AGRUPACION_PENDIENTE'));assert.ok(!codes(r).includes('VALOR_DIFERENTE'));
   assert.equal(r.matches[0].ripIndex,null);assert.equal(r.matches[0].suggestedRipIndices.length,2);
 });
+test('hora final ausente no exige justificar ni asociar manualmente si fecha inicio y valor coinciden',()=>{
+  const r=E.reconcile(document({classes:[line({end:null})]}),reference({classes:[line({end:null})]}),period);
+  assert.equal(r.status,'Coincide');assert.equal(r.matches[0].status,'match');assert.equal(r.matches[0].ripIndex,0);
+  assert.ok(r.alerts.some(a=>a.code==='HORARIO_PARCIAL'&&a.severity==='info'));
+});
+test('horario parcial no oculta un valor diferente',()=>{
+  const r=E.reconcile(document({classes:[line({end:null,amount:44000})],total:44000}),reference({classes:[line({end:null})]}),period);
+  assert.equal(r.status,'No coincide');assert.ok(codes(r).includes('VALOR_DIFERENTE'));
+});
+test('jornada ya configurada que coincide se asocia sin justificarla nuevamente',()=>{
+  const r=E.reconcile(document({classes:[line({special:true,end:null})]}),reference({classes:[line({special:true,end:null})]}),period);
+  assert.equal(r.status,'Coincide');assert.equal(r.matches[0].status,'match');
+});
+test('cantidad positiva de asistentes no es una novedad que deba justificarse',()=>{
+  const r=E.reconcile(document({classes:[line({attendance:'3',end:null})]}),reference({classes:[line({end:null})]}),period);
+  assert.equal(r.status,'Coincide');assert.ok(!codes(r).includes('NOVEDAD_ASISTENCIA'));
+});

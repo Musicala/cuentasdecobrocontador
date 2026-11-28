@@ -3,7 +3,7 @@ const E = window.ConciliacionEngine, S = window.ConciliacionSchema;
 const h = value => escapeHtml(String(value ?? ''));
 const $a = selector => document.querySelector(selector);
 const link = document.createElement('link');
-link.rel = 'stylesheet'; link.href = './automatizacion.css'; document.head.append(link);
+link.rel = 'stylesheet'; link.href = './automatizacion.css?v=20261127-conciliacion-3'; document.head.append(link);
 const section = document.createElement('section');
 section.className = 'card auto-section';
 section.id = 'automatizacion';
@@ -77,7 +77,7 @@ function period() {
 }
 const periodKey = p => p.from + '/' + p.to;
 const status = message => { $a('#autoStatus').textContent = message; };
-const pending = r => r.result?.alerts.filter(a => !a.resolution) || [];
+const pending = r => r.result?.alerts.filter(a => !a.resolution && a.severity!=='info') || [];
 function state(r) { return r.stale ? 'Desactualizada · requiere revisión' : r.approved ? 'Aprobado' : r.result?.status || 'Sin cuenta de cobro'; }
 function badge(r) {
   const text = state(r), cls = r.stale ? 'alert' : r.approved || text === 'Coincide' ? 'match' : text === 'No coincide' ? 'error' : text.includes('alertas') || text.includes('excepciones') ? 'alert' : '';
@@ -300,17 +300,18 @@ function renderDetail() {
     <div class="auto-toolbar"><button data-action="assign" class="ghost">Confirmar docente</button><button data-action="note" class="ghost">Guardar observación</button></div>
     <h3>Alertas y evidencia</h3>
     ${r.stale ? '<p class="auto-alert">Se muestra la comparación actual con RIP. Pulsa Volver a conciliar para guardar esta versión sin consumir OpenAI. La aprobación anterior requiere nueva revisión.</p>' : ''}
-    <div id="autoAlerts">${r.result.alerts.map((a, index) => '<div class="auto-alert ' + (a.resolution ? 'resolved' : '') + '">' +
-      '<label><input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '><b>' + h(a.code) + '</b> · ' + h(a.description) + '</label>' +
+    <div id="autoAlerts">${r.result.alerts.map((a, index) => '<div class="auto-alert ' + (a.severity==='info'?'informative':a.resolution ? 'resolved' : '') + '">' +
+      '<label>'+(a.severity==='info'?'Información · ':'<input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '>')+'<b>' + h(a.code) + '</b> · ' + h(a.description) + '</label>' +
       (a.document?.page ? '<p>Página ' + h(a.document.page) + '</p>' : '') +
       '<details><summary>Consultar evidencia del documento y RIP</summary><pre>' + h(JSON.stringify({ documento:a.document, rip:a.rip },null,2)) + '</pre></details>' +
-      (a.resolution ? '<p>Excepción: ' + h(a.resolution.reason) + ' · ' + h(a.resolution.email) + '</p>' : '<button class="ghost" data-exception="' + index + '">Justificar diferencia</button>') + '</div>').join('') || '<p>No hay alertas.</p>'}</div>
+      (a.severity==='info'?'':a.resolution ? '<p>Excepción: ' + h(a.resolution.reason) + ' · ' + h(a.resolution.email) + '</p>' : '<button class="ghost" data-exception="' + index + '">Justificar diferencia</button>') + '</div>').join('') || '<p>No hay alertas.</p>'}</div>
     <button class="ghost" data-action="message">Generar mensaje de corrección</button>
     <div id="autoMessageBox" hidden><textarea id="autoMessage" readonly aria-label="Mensaje de corrección"></textarea><button data-action="copy" class="ghost">Copiar mensaje</button><button data-action="request" class="ghost">Registrar solicitud de corrección</button></div>
     <h3>Comparación de clases</h3>
     <label><input type="checkbox" id="autoOnlyIssues">Mostrar únicamente inconsistencias</label>
     <div class="tableWrap"><table><thead><tr><th>Fecha documento</th><th>Fecha RIP</th><th>Servicio documento / RIP</th><th>Horario documento</th><th>Horario RIP</th><th>Integrantes RIP</th><th>Clasificación y tarifa del docente</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
-    <button data-action="links" class="ghost">Guardar asociaciones de clases</button>
+    <p class="hint">Las coincidencias se asocian automáticamente. Cambiar una asociación es opcional y solo se necesita para corregirla o resolver una ambigüedad.</p>
+    <button data-action="links" class="ghost" hidden id="autoSaveLinks">Guardar cambios de asociación</button>
     <details><summary>Corregir extracción conservando el original</summary><p class="hint">Edita los datos JSON. Usa null para datos ausentes. El motivo es obligatorio.</p><textarea class="auto-json" id="autoCorrected" spellcheck="false" aria-label="Datos extraídos">${h(JSON.stringify(doc,null,2))}</textarea><button data-action="correct" class="ghost">Guardar corrección y conciliar</button></details>
     <label>Reemplazar por documento corregido<input type="file" id="autoReplacement" accept=".pdf,.docx,.jpg,.jpeg,.png"></label>
     <details><summary>Reprocesar extracción con OpenAI</summary><p class="hint">Genera consumo de API y una nueva versión de extracción. Selecciona el mismo archivo original. Las correcciones y excepciones anteriores quedan en el historial.</p>
@@ -332,9 +333,10 @@ function drawComparison() {
       '</td><td>' + h(rip ? (rip.start || '?') + '–' + (rip.end || '?') : '—') + '</td><td>'+h(rip?.participantCount??'—')+'</td><td>'+h(rip?.category||'—')+'<br>'+h(rip?.special?'Jornada fija':rip?.rate==null?'Sin tarifa':money(rip.rate))+'</td><td>' + (d?.amount == null ? '—' : h(money(d.amount))) +
       '</td><td>' + (rip?.amount == null ? '—' : h(money(rip.amount))) + '</td><td>' + (d?.amount != null && rip?.amount != null ? h(money(d.amount - rip.amount)) : '—') +
       '</td><td>' + h({ match:'Coincide',difference:'Con diferencias',review:'Por confirmar',missing:'RIP sin cobrar' }[m.status]) +
-      (m.line === null ? '' : '<select aria-label="Asociar clase ' + (m.line + 1) + '" data-line="' + m.line + '"><option value="">Sin asociación manual</option>' +
+      (m.line === null ? '' : (m.ripIndex!==null?'<p><b>'+h(m.manual?'Asociación manual guardada':'Asociada automáticamente')+'</b></p>':'')+
+        '<details><summary>'+(m.ripIndex!==null?'Cambiar asociación (opcional)':'Resolver asociación pendiente')+'</summary><select aria-label="Asociar clase ' + (m.line + 1) + '" data-line="' + m.line + '"><option value="">' + (m.ripIndex!==null?'Mantener asociación automática':'Sin asociación confirmada') + '</option>' +
         refs.map((ref, index) => '<option value="' + index + '" ' + (r.links?.[m.line] === index ? 'selected' : '') + '>' + h(ref.date + ' · ' + ref.service + ' · ' + (ref.start || '?')) + '</option>').join('') + '</select>') +
-      '</td></tr>';
+      (m.line===null?'':'</details>')+'</td></tr>';
   }).join('');
 }
 async function update(action, extra = {}) {
@@ -380,6 +382,7 @@ dialog.addEventListener('click', async event => {
   finally { button.disabled = false; }
 });
 dialog.addEventListener('change', async event => {
+  if (event.target.matches('[data-line]')) $a('#autoSaveLinks').hidden=false;
   if (event.target.id === 'autoOnlyIssues') drawComparison();
   if (event.target.id === 'autoReplacement' && event.target.files.length) {
     try { await addFiles(event.target.files, selected.id); $a('#autoDetailStatus').textContent = 'Versión corregida agregada a la cola. Procesa el documento para reemplazar la cuenta conservando su historial.'; }

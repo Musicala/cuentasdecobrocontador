@@ -4,7 +4,7 @@
   else root.ConciliacionEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.1';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) < 0.005;
@@ -107,17 +107,18 @@
       const d = date(l.date), a = time(l.start), b = time(l.end);
       if (!d) alert('FECHA_INVALIDA', 'Fecha ausente o inválida; se conserva el texto original.', i);
       else if (d < start || d > end) alert('FECHA_FUERA_PERIODO', 'La fecha ' + l.date + ' está fuera del periodo.', i, null, 'error');
-      if (!l.service || !finite(l.amount) || a === null || b === null) alert('DATOS_INCOMPLETOS', 'Faltan servicio, valor u horarios de la clase.', i);
+      if (!l.service || !finite(l.amount) || a === null) alert('DATOS_INCOMPLETOS', 'Faltan servicio, valor u hora de inicio de la clase.', i);
       if (a !== null && b !== null && b <= a) alert('HORARIO_INCOHERENTE', 'La hora final debe ser posterior a la inicial.', i);
       if (a !== null && b !== null && finite(l.durationMinutes) && b - a !== l.durationMinutes) alert('DURACION_INTERNA', 'La duración declarada difiere del horario.', i);
       if (l.ambiguous) alert('INFORMACION_AMBIGUA', 'La extracción contiene información ambigua.', i);
       const novelty = norm([l.attendance, l.notes].filter(Boolean).join(' '));
-      if (novelty) {
+      if (/INASIST|NO ASIST|AUSEN|CANCEL|REEMPLAZ|AJUSTE/.test(novelty)) {
         const code = /CANCELAD/.test(novelty) ? 'CLASE_CANCELADA' :
           /INASIST|NO ASIST/.test(novelty) ? (/DOCENTE|PROFESOR/.test(novelty) ? 'INASISTENCIA_DOCENTE' : 'INASISTENCIA_ESTUDIANTE') :
           /REEMPLAZ/.test(novelty) ? 'REEMPLAZO_PENDIENTE' : /AJUSTE/.test(novelty) ? 'AJUSTE_NO_RECONOCIDO' : 'NOVEDAD_ASISTENCIA';
         alert(code, 'Revisar la novedad sin asumir que la clase no es pagable.', i);
       }
+      else if (l.notes) alert('OBSERVACION_DOCUMENTO','Observación del documento: '+l.notes,i,null,'info');
       const key = [d, norm(l.service), a, b, l.amount].join('|');
       if (seen.has(key)) alert('CLASE_DUPLICADA', 'La clase aparece repetida en el documento.', i, null, 'error');
       seen.add(key);
@@ -187,19 +188,21 @@
         alert('HORARIO_DIFERENTE','Inicio documento: '+l.start+'; inicio RIP: '+r.start+'.',i,j);
       if (time(r.end)!==null && time(l.end)!==null && time(l.end)!==time(r.end))
         alert('HORARIO_DIFERENTE','Final documento: '+l.end+'; final RIP: '+r.end+'.',i,j);
-      if (time(r.start) === null || time(r.end) === null) alert('RIP_INCOMPLETO', 'RIP no aporta todos los horarios para comprobar esta clase.', i, j);
+      if (time(r.start) === null && !r.special) alert('RIP_INCOMPLETO', 'RIP no aporta la hora de inicio para comprobar esta clase.', i, j);
+      if (time(r.end) === null || time(l.end) === null)
+        alert('HORARIO_PARCIAL','Fecha, inicio y valor se compararon con los datos disponibles. No se verificó la hora final porque no está registrada en ambos documentos; no es una diferencia de cobro.',i,j,'info');
       if (finite(l.durationMinutes) && finite(r.durationMinutes) && l.durationMinutes !== r.durationMinutes) alert('DURACION_DIFERENTE', 'La duración difiere de RIP.', i, j);
       if (l.modality && r.modality && norm(l.modality) !== norm(r.modality)) alert('MODALIDAD_DIFERENTE', 'La modalidad difiere de RIP.', i, j);
       if (!same(l.amount, r.amount)) alert('VALOR_DIFERENTE', 'Documento: '+cop(l.amount)+'; RIP: '+cop(r.amount)+'; diferencia: '+(finite(l.amount)&&finite(r.amount)?cop(l.amount-r.amount):'sin determinar')+'.', i, j, 'error');
       if (finite(l.rate) && finite(r.rate) && !same(l.rate, r.rate)) alert('TARIFA_DIFERENTE', 'Tarifa declarada: '+cop(l.rate)+'; tarifa de '+reference.name+' para '+r.category+': '+cop(r.rate)+'. Integrantes registrados: '+(r.participantCount??'sin determinar')+'.', i, j, 'error');
-      if (r.special) alert('JORNADA_ESPECIAL', 'Jornada del '+r.date+' por '+cop(r.amount)+': revisar sus clases vinculadas.', i, j);
+      if (r.special) alert('JORNADA_ESPECIAL', 'Se aplicó la jornada configurada del '+r.date+' por '+cop(r.amount)+', sin modificar su valor fijo.', i, j,'info');
       const declaredType = norm([l.classType,l.modality].filter(Boolean).join(' '));
       if (!r.special && /GRUPAL/.test(declaredType) && /^(MS|MH|MV) P$/.test(r.category))
         alert('CLASIFICACION_DIFERENTE','Se declara grupal, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrante(s), usando la tarifa de este docente.',i,j,'error');
       if (!r.special && /PERSONALIZAD|INDIVIDUAL/.test(declaredType) && /^(MS|MH|MV) G$/.test(r.category))
         alert('CLASIFICACION_DIFERENTE','Se declara personalizada, pero RIP liquida '+r.category+' con '+(r.participantCount??'cantidad desconocida de')+' integrantes registrados.',i,j,'error');
       if (r.attendance || r.notes) alert('NOVEDAD_RIP', 'RIP contiene novedades que requieren revisión; se conserva el valor liquidado.', i, j);
-      matches.push({ line: i, ripIndex: j, status: alerts.length === before ? 'match' : 'difference', manual: options.links?.[i] !== undefined });
+      matches.push({ line: i, ripIndex: j, status: alerts.slice(before).some(a=>a.severity!=='info') ? 'difference' : 'match', manual: options.links?.[i] !== undefined });
     });
     if (reference) {
       refs.forEach((r, j) => { if (!used.has(j)) {
@@ -214,11 +217,11 @@
     if (options.duplicateHash) alert('DOCUMENTO_DUPLICADO', 'Este archivo ya está registrado.', null, null, 'error');
     if (options.duplicateNumber) alert('CONSECUTIVO_REPETIDO', 'El consecutivo ya está registrado para este docente.', null, null, 'error');
     for (const a of alerts) { const decision = options.exceptions?.[a.id]; if (decision?.reason?.trim()) a.resolution = decision; }
-    const pending = alerts.filter(a => !a.resolution);
+    const pending = alerts.filter(a => !a.resolution && a.severity!=='info');
     return { version: VERSION, alerts, matches, ripCount: refs.length, documentCount: lines.length,
       ripTotal: reference?.total ?? null, documentTotal: doc.total,
       difference: reference && finite(doc.total) ? doc.total - reference.total : null,
-      status: pending.some(a => a.severity === 'error') ? 'No coincide' : pending.length ? 'Con alertas' : alerts.length ? 'Con excepciones' : 'Coincide' };
+      status: pending.some(a => a.severity === 'error') ? 'No coincide' : pending.length ? 'Con alertas' : alerts.some(a=>a.resolution) ? 'Con excepciones' : 'Coincide' };
   }
   function amountInWords(value) {
     if (!value) return null;
