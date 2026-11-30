@@ -73,7 +73,7 @@ test('No se presentó no aparece en el detalle grupal ni consume la cantidad de 
  ]);`,c);
  const rows=vm.runInContext('getFirestoreRows()',c);
  assert.equal(rows.length,1); assert.equal(rows[0][3],'Presente'); assert.equal(rows[0][14],1);
- assert.equal(rows[0][15],'MS G'); assert.equal(rows[0]._reference.participantCount,2);
+ assert.equal(rows[0][15],'MS P'); assert.equal(rows[0]._reference.participantCount,1);
  assert.deepEqual(Array.from(rows[0]._reference.sourceIds),['presente']);
 });
 test('único participante ausente cuenta; varios ausentes no generan clase',()=>{

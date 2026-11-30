@@ -536,15 +536,16 @@ async function startFirestoreListener(filtros = null) {
 
 function getFirestoreRows() {
   const activeEntries = Array.from(firestoreDocsById.entries()).filter(([,obj]) => !isCanceledRecord(obj));
-  // Contar primero la sesión completa: quitar ausentes no convierte una
-  // grupal de varios inscritos en una sesión de participante único.
-  const counts = participantCountsByClass(activeEntries.map(([,obj]) => obj));
+  // La excepción de ausencia usa los inscritos originales de la sesión.
+  const registeredCounts = participantCountsByClass(activeEntries.map(([,obj]) => obj));
   const entries = activeEntries.filter(([,obj]) => {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
-    return !isNoShowRecord(obj) || (counts.get(key) || 1) === 1;
+    return !isNoShowRecord(obj) || (registeredCounts.get(key) || 1) === 1;
   });
   const docs = entries.map(([,obj]) => obj);
   const ids = entries.map(([id]) => id);
+  // La clasificación y tarifa usan solo los participantes que sí cuentan.
+  const counts = participantCountsByClass(docs);
   const sourceIdsByClass = new Map();
   docs.forEach((obj, index) => {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
