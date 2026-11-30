@@ -3,7 +3,7 @@ const E = window.ConciliacionEngine, S = window.ConciliacionSchema;
 const h = value => escapeHtml(String(value ?? ''));
 const $a = selector => document.querySelector(selector);
 const link = document.createElement('link');
-link.rel = 'stylesheet'; link.href = './automatizacion.css?v=20261130-revision-8'; document.head.append(link);
+link.rel = 'stylesheet'; link.href = './automatizacion.css?v=20261130-adicionales-11'; document.head.append(link);
 const section = document.createElement('section');
 section.className = 'card auto-section';
 section.id = 'automatizacion';
@@ -42,7 +42,7 @@ section.innerHTML = `
     <select id="autoAlertFilter" aria-label="Tipo de alerta"><option value="">Todos los tipos de alerta</option></select>
     <select id="autoSort" aria-label="Ordenar"><option value="review">Prioridad de revisión</option><option value="name">Nombre</option><option value="status">Estado</option><option value="difference">Diferencia monetaria</option><option value="alerts">Cantidad de alertas</option><option value="date">Fecha de procesamiento</option></select>
   </div>
-  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Qué revisar</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
+  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Qué revisar</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total a pagar</th><th>Total cobrado</th><th>Diferencia</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
 `;
 document.querySelector('main').append(section);
 const dialog = document.createElement('dialog');
@@ -111,7 +111,7 @@ async function refresh() {
     status('Consultando registros y conciliaciones del periodo…');
     const result = await call({ action: 'list', period: p });
     if (generation !== epoch || periodKey(p) !== periodKey(period())) return;
-    snapshot = result.snapshot; records = result.records.filter(r => !r.supersededBy);
+    snapshot = result.snapshot; window.setAdditionalValues?.(snapshot.additionalValues || []); drawAdditional(); records = result.records.filter(r => !r.supersededBy);
     if (dialog.open && selected) {
       const fresh = records.find(r => r.id === selected.id);
       if (fresh && (fresh.stale || fresh.version !== selected.version)) {
@@ -307,7 +307,9 @@ function renderDetail() {
       ${review.cause ? '<p>'+h(review.cause)+'</p>' : ''}
       ${review.issues.length ? '<ul>'+review.issues.map(issue=>'<li><b>'+h(issue.title)+'</b><p class="auto-evidence">'+h(issue.detail)+'</p></li>').join('')+'</ul>' : '<p>No se detectaron diferencias entre las clases asociadas. Revisa las alertas de datos y documentos antes de aprobar.</p>'}
     </section>
-    <p>Total declarado: <b>${doc.total == null ? 'Sin determinar' : h(money(doc.total))}</b> · Total RIP: <b>${r.result.ripTotal == null ? 'Sin determinar' : h(money(r.result.ripTotal))}</b> · Diferencia: <b>${r.result.difference == null ? 'Sin determinar' : h(money(r.result.difference))}</b></p>
+    <p>Total declarado: <b>${doc.total == null ? 'Sin determinar' : h(money(doc.total))}</b> · Total a pagar: <b>${r.result.ripTotal == null ? 'Sin determinar' : h(money(r.result.ripTotal))}</b> · Diferencia: <b>${r.result.difference == null ? 'Sin determinar' : h(money(r.result.difference))}</b></p>
+    <p>Base RIP: <b>${h(money(r.reference?.ripBaseTotal ?? r.result.ripTotal ?? 0))}</b> · Valores adicionales: <b>${h(money(r.reference?.additionalTotal || 0))}</b></p>
+    ${(r.reference?.additionalItems || []).map(x=>'<p class="auto-evidence">'+h(money(x.amount))+' · '+h(x.reason)+'</p>').join('')}
     <h3>Comparación de clases</h3>
     <label><input type="checkbox" id="autoOnlyIssues" checked>Mostrar únicamente inconsistencias</label>
     <div class="tableWrap"><table><thead><tr><th>Qué revisar</th><th>Fecha documento</th><th>Fecha RIP</th><th>Servicio documento / RIP</th><th>Horario documento</th><th>Horario RIP</th><th>Integrantes RIP</th><th>Clasificación y tarifa del docente</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
@@ -453,7 +455,7 @@ $a('#autoBulk').onclick = async () => {
 };
 for (const id of ['#autoSearch','#autoFilter','#autoAlertFilter','#autoSort']) $a(id).addEventListener(id === '#autoSearch' ? 'input' : 'change', drawRows);
 function changedPeriod() {
-  epoch++; snapshot = null; records = []; draw(); if (dialog.open) dialog.close();
+  epoch++; snapshot = null; records = []; drawAdditional(); draw(); if (dialog.open) dialog.close();
   status('Periodo cambiado. Carga el periodo para consultar sus cuentas.');
   if (firebase.auth().currentUser) refresh().catch(() => {});
 }
@@ -466,7 +468,7 @@ firebase.auth().onAuthStateChanged(user => {
   configUnsubscribes = [];
   if (referenceRefreshTimer) clearTimeout(referenceRefreshTimer);
   epoch++;
-  if (!user) { snapshot = null; records = []; selected = null; if (dialog.open) dialog.close(); draw(); status('Inicia sesión para consultar información financiera.'); }
+  if (!user) { snapshot = null; window.setAdditionalValues?.([]); drawAdditional(); records = []; selected = null; if (dialog.open) dialog.close(); draw(); status('Inicia sesión para consultar información financiera.'); }
   else {
     for (const name of ['tarifas_docentes', 'jornadas_docentes']) {
       let initial = true;
@@ -482,5 +484,48 @@ firebase.auth().onAuthStateChanged(user => {
     }
   }
   drawQueue();
+});
+const additionalSection = document.createElement('section');
+additionalSection.className = 'card additional-section';
+additionalSection.innerHTML = `<h2>Valores adicionales</h2>
+  <p>Agrega un valor al total a pagar del docente en el periodo seleccionado. No aumenta la cantidad de clases.</p>
+  <p id="additionalPeriod"></p><button id="additionalLoad" class="ghost" type="button">Cargar docentes del periodo</button>
+  <form id="additionalForm">
+    <label>Docente<select id="additionalTeacher" required><option value="">Carga el periodo para seleccionar…</option></select></label>
+    <label>Valor adicional ($)<input id="additionalAmount" type="number" min="0.01" max="1000000000" step="0.01" required></label>
+    <label>Justificación<textarea id="additionalReason" required maxlength="2000" placeholder="Ej.: excepción de primera vez del 19/11 autorizada por administración"></textarea></label>
+    <button class="primary" type="submit">Agregar valor adicional</button>
+  </form><p id="additionalStatus" role="status"></p><div id="additionalList"></div>`;
+section.before(additionalSection);
+let additionalRequestId = null;
+function drawAdditional() {
+  if (!document.querySelector('#additionalTeacher')) return;
+  $a('#additionalPeriod').textContent = snapshot ? 'Periodo: '+snapshot.period.from+' al '+snapshot.period.to : 'Utiliza las fechas Desde y Hasta seleccionadas arriba.';
+  const previous = $a('#additionalTeacher').value;
+  $a('#additionalTeacher').innerHTML = '<option value="">Selecciona docente…</option>' + (snapshot?.teachers || []).map(t=>'<option value="'+h(t.id)+'">'+h(t.name)+'</option>').join('');
+  $a('#additionalTeacher').value = previous;
+  const items = (snapshot?.additionalValues || []).filter(x=>!x.removedAt && x.period.from === snapshot.period.from && x.period.to === snapshot.period.to);
+  $a('#additionalList').innerHTML = items.length ? '<ul>'+items.map(x=>'<li><b>'+h(x.teacherName)+' · '+h(money(x.amount))+'</b><p>'+h(x.reason)+'</p><small>'+h(x.period.from)+' al '+h(x.period.to)+'</small> <button class="ghost" type="button" data-remove-additional="'+h(x.id)+'">Retirar valor adicional</button></li>').join('')+'</ul>' : '<p>No hay valores adicionales para este periodo.</p>';
+}
+$a('#additionalLoad').onclick = async ()=>{try{await refresh();}catch(error){$a('#additionalStatus').textContent=error.message;}};
+$a('#additionalForm').addEventListener('input',()=>{additionalRequestId=null;});
+$a('#additionalForm').addEventListener('submit',async event=>{
+  event.preventDefault(); const button=event.submitter; button.disabled=true;
+  try {
+    additionalRequestId ||= crypto.randomUUID();
+    await call({action:'additionalAdd',requestId:additionalRequestId,teacherId:$a('#additionalTeacher').value,amount:Number($a('#additionalAmount').value),reason:$a('#additionalReason').value,period:period()});
+    additionalRequestId=null; $a('#additionalAmount').value=''; $a('#additionalReason').value='';
+    await refresh(); $a('#additionalStatus').textContent='Valor adicional guardado y sumado al total a pagar. La cantidad de clases no cambió.';
+  } catch(error) { $a('#additionalStatus').textContent=error.message; }
+  finally {button.disabled=false;}
+});
+$a('#additionalList').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-remove-additional]'); if(!button)return;
+  button.disabled=true;
+  try {
+    const item=snapshot.additionalValues.find(x=>x.id===button.dataset.removeAdditional);
+    await call({action:'additionalRemove',requestId:item.id,teacherId:item.teacherId,period:item.period});
+    await refresh(); $a('#additionalStatus').textContent='Valor adicional retirado del total. Su registro permanece en el historial.';
+  } catch(error) {button.disabled=false;$a('#additionalStatus').textContent=error.message;}
 });
 draw(); drawQueue();

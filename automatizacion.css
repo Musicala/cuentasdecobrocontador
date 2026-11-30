@@ -42,3 +42,7 @@
 .auto-review { padding:16px; border:2px solid #0C41C4; border-radius:12px; background:#f5f8ff; margin:16px 0; }
 .auto-review li { margin:12px 0; }
 .auto-evidence { display:block; white-space:pre-line; margin:6px 0; font-size:14px; line-height:1.5; }
+
+.additional-section form { display:grid; gap:12px; margin:16px 0; max-width:640px; }
+.additional-section label { display:grid; gap:6px; }
+.additional-section textarea { box-sizing:border-box; width:100%; min-height:90px; padding:12px; border:1px solid var(--line); border-radius:10px; font:inherit; }

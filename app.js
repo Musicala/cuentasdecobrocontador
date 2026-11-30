@@ -84,6 +84,7 @@ let tarifasDocentes = {};
 let tarifasLoaded = false;
 let jornadas = loadJornadas();
 let jornadasLoaded = false;
+let additionalValues = [];
 let last = null; // { out, cats, totals, filtros, details }
 let modoRango = "26_25"; // "26_25" | "1_fin"
 let tarifaDocenteActivo = "";
@@ -1166,7 +1167,7 @@ function openDetalle(docenteDisplay, cat) {
 /* ---------- Render tabla ---------- */
 
 function renderTable(out, cats, totals) {
-  const cols = ["Docente", ...cats, "Total cantidad", "Valor cuenta de cobro"];
+  const cols = ["Docente", ...cats, "Total cantidad", "Valor adicional", "Valor cuenta de cobro"];
   el.thead.innerHTML = "<tr>" + cols.map(c => `<th>${escapeHtml(c)}</th>`).join("") + "</tr>";
 
   el.tbody.innerHTML = out.map(r => {
@@ -1185,6 +1186,7 @@ function renderTable(out, cats, totals) {
     }
 
     cells.push(`<td><strong>${formatQty(r.totalQty)}</strong></td>`);
+    cells.push(`<td>${money(r.additionalTotal || 0)}${(r.additionalItems || []).map(x => `<div>${escapeHtml(x.reason)}</div>`).join('')}</td>`);
     cells.push(`<td><strong>${money(r.value)}</strong></td>`);
     return "<tr>" + cells.join("") + "</tr>";
   }).join("");
@@ -1193,6 +1195,7 @@ function renderTable(out, cats, totals) {
   foot.push(`<td><strong>Total</strong></td>`);
   for (const cat of cats) foot.push(`<td><strong>${formatQty(totals.byCat[cat] || 0)}</strong></td>`);
   foot.push(`<td><strong>${formatQty(totals.totalQty)}</strong></td>`);
+  foot.push(`<td>${money(out.reduce((sum,r)=>sum+(r.additionalTotal || 0),0))}</td>`);
   foot.push(`<td><strong>${money(totals.totalValue)}</strong></td>`);
   el.tfoot.innerHTML = "<tr>" + foot.join("") + "</tr>";
 }
@@ -1203,7 +1206,7 @@ function exportCSV() {
   if (!last) return;
   const { out, cats, filtros } = last;
 
-  const header = ["Docente", ...cats, "TotalCantidad", "ValorCuentaCobro"];
+  const header = ["Docente", ...cats, "TotalCantidad", "ValorAdicional", "ValorCuentaCobro"];
   const lines = [header.join(",")];
 
   for (const r of out) {
@@ -1211,6 +1214,7 @@ function exportCSV() {
     row.push(`"${r.docente.replaceAll('"', '""')}"`);
     for (const cat of cats) row.push(String(r.cats[cat] || 0));
     row.push(String(r.totalQty));
+    row.push(String(r.additionalTotal || 0));
     row.push(String(r.value));
     lines.push(row.join(","));
   }
@@ -1406,6 +1410,17 @@ function calcularConDatos(data, options = {}) {
       row.value = v + Number(row.fixedValue || 0);
     }
 
+    for (const extra of additionalValues) {
+      if (extra.removedAt || extra.period.from !== filtros.desdeStr || extra.period.to !== filtros.hastaStr) continue;
+      const kdoc = keyDocente(extra.teacherName);
+      if (selectedKeys && !selectedKeys.has(kdoc)) continue;
+      if (!byDoc.has(kdoc)) byDoc.set(kdoc, {docente:extra.teacherName,cats:{},totalQty:0,value:0,fixedValue:0});
+      const row = byDoc.get(kdoc);
+      row.additionalTotal = (row.additionalTotal || 0) + extra.amount;
+      row.additionalItems = [...(row.additionalItems || []), extra];
+      row.value += extra.amount;
+    }
+
     const out = Array.from(byDoc.values()).sort((a, b) => a.docente.localeCompare(b.docente, "es"));
 
     const totals = { byCat: {}, totalQty: 0, totalValue: 0 };
@@ -1444,6 +1459,17 @@ function calcularConDatos(data, options = {}) {
   }
 }
 
+async function loadAdditionalValues() {
+  await ensureAuth();
+  const fn = firebaseApp.functions('us-central1').httpsCallable('conciliacionCuentas');
+  additionalValues = (await fn({ action: 'additionalList', period: { from: el.desde.value, to: el.hasta.value } })).data.items || [];
+}
+window.setAdditionalValues = function(items) {
+  if (JSON.stringify(additionalValues) === JSON.stringify(items)) return;
+  additionalValues = items;
+  if (firestoreLoaded && tarifasLoaded && jornadasLoaded) calcularConDatos(getFirestoreRows(), {silent:true});
+};
+
 async function cargarYCalcular() {
   try {
     const filtros = getFilters();
@@ -1463,6 +1489,7 @@ async function cargarYCalcular() {
       setStatus("Cargando jornadas compartidas...", "warn");
       await loadSharedJornadas();
     }
+    await loadAdditionalValues();
     calcularConDatos(getFirestoreRows());
   } catch (err) {
     console.error(err);

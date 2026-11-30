@@ -4,7 +4,7 @@
   else root.ConciliacionEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = '1.4.0';
+  const VERSION = '1.5.0';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const same = (a, b) => finite(a) && finite(b) && Math.abs(a - b) < 0.005;
@@ -248,7 +248,7 @@
         matches.push({ line: null, ripIndex: j, status: 'missing' });
       } });
       if (lines.length !== refs.length) alert('CANTIDAD_RIP', 'La cantidad de clases difiere de los registros liquidables.', null, null, 'error');
-      if (!same(doc.total, reference.total)) alert('TOTAL_DIFERENTE', 'Total documento: '+cop(doc.total)+'; total RIP: '+cop(reference.total)+'; diferencia: '+(finite(doc.total)?cop(doc.total-reference.total):'sin determinar')+'.', null, null, 'error');
+      if (!same(doc.total, reference.total)) alert('TOTAL_DIFERENTE', 'Total documento: '+cop(doc.total)+'; total esperado: '+cop(reference.total)+'; diferencia: '+(finite(doc.total)?cop(doc.total-reference.total):'sin determinar')+'.', null, null, 'error');
       if (!refs.length) alert('SIN_REGISTROS_LIQUIDABLES', 'El docente no tiene registros liquidables en el periodo.');
     }
     if (options.duplicateHash) alert('DOCUMENTO_DUPLICADO', 'Este archivo ya está registrado.', null, null, 'error');
@@ -256,9 +256,9 @@
     for (const a of alerts) { const decision = options.exceptions?.[a.id]; if (decision?.reason?.trim()) a.resolution = decision; }
     const pending = alerts.filter(a => !a.resolution && a.severity!=='info');
     return { version: VERSION, alerts, matches, ripCount: refs.length, documentCount: lines.length,
-      ripTotal: reference?.total ?? null, documentTotal: doc.total,
+      ripTotal: reference?.total ?? null, ripBaseTotal: reference?.ripBaseTotal ?? reference?.total ?? null, additionalTotal: reference?.additionalTotal || 0, documentTotal: doc.total,
       difference: reference && finite(doc.total) ? doc.total - reference.total : null,
-      status: pending.some(a => a.severity === 'error') ? 'No coincide' : pending.length ? 'Con alertas' : alerts.some(a=>a.resolution) ? 'Con excepciones' : 'Coincide' };
+      status: pending.some(a => a.severity === 'error') ? 'No coincide' : pending.length ? 'Con alertas' : (alerts.some(a=>a.resolution) || reference?.additionalTotal > 0) ? 'Con excepciones' : 'Coincide' };
   }
   function amountInWords(value) {
     if (!value) return null;
@@ -297,7 +297,7 @@
       POSIBLE_FECHA_DIFERENTE:'Posible fecha equivocada', ASOCIACION_AMBIGUA:'Clase pendiente de asociar',
       VALOR_DIFERENTE:'El valor de esta clase no coincide', TARIFA_DIFERENTE:'La tarifa de esta clase no coincide',
       CANTIDAD_DECLARADA:'Revisa la cantidad escrita en la cuenta', SUMA_INTERNA:'Las clases no suman el total de la cuenta',
-      CANTIDAD_RIP:'La cantidad de clases no coincide con RIP', TOTAL_DIFERENTE:'El total cobrado no coincide con RIP',
+      CANTIDAD_RIP:'La cantidad de clases no coincide con RIP', TOTAL_DIFERENTE:'El total cobrado no coincide con el total esperado',
       INFORMACION_AMBIGUA:'Revisa la lectura de esta clase', INASISTENCIA_ESTUDIANTE:'Revisa la inasistencia del estudiante' };
     return { title: titles[a.code] || a.description, detail: [a.description,
       a.document ? 'Cuenta: ' + classLabel(a.document) + (a.document.end ? ' · termina ' + a.document.end : '') : '',
@@ -341,7 +341,7 @@
       issues.push({title:'Cantidad declarada distinta del desglose',detail:'La cuenta declara '+doc.declaredCount+' clases; se extrajeron '+lines.length+'. Revisa el documento original.'});
     if (lines.every(l=>finite(l.amount)) && finite(doc.total) && !same(lines.reduce((sum,l)=>sum+l.amount,0),doc.total))
       issues.push({title:'La suma interna no coincide',detail:'Las clases extraídas suman '+cop(lines.reduce((sum,l)=>sum+l.amount,0))+'; la cuenta declara '+cop(doc.total)+'. Revisa valores o filas omitidas en la extracción.'});
-    return { money, cause, issues };
+    return { money: reference?.additionalTotal > 0 ? money.replace('que RIP.', 'que el total a pagar (RIP + valores adicionales).').replace('La cuenta y RIP tienen el mismo total.', 'La cuenta coincide con el total a pagar (RIP + valores adicionales).') : money, cause, issues };
   }
   function correctionMessage(doc, alerts) {
     return 'Hola, ' + (doc.teacherName || 'profe') + '. Esperamos que estés muy bien.\n\nDurante la revisión de tu cuenta de cobro encontramos los siguientes datos que necesitamos confirmar:\n\n' +

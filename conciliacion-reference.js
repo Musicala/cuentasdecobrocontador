@@ -26,12 +26,12 @@ function conciliacionReference() {
           attendance: meta.attendance || null, notes: meta.notes || null });
       });
     }
-    return { id, name: t.docente, identifications: [], aliases: [], total: t.value, classes };
+    return { id, name: t.docente, identifications: [], aliases: [], total: t.value, ripBaseTotal: t.value - (t.additionalTotal || 0), additionalTotal: t.additionalTotal || 0, additionalItems: t.additionalItems || [], classes };
   });
   // Teachers known to RIP or tariff configuration remain identifiable with no liquidable rows.
   for (const name of new Set([...docentesAll, ...Object.values(tarifasDocentes).map(t => t.docente)])) {
     const id = keyDocente(name);
     if (id && !teachers.some(t => t.id === id)) teachers.push({ id, name, identifications: [], aliases: [], total: 0, classes: [] });
   }
-  return { period, teachers };
+  return { period, teachers, additionalValues };
 }

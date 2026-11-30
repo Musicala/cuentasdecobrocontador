@@ -220,3 +220,12 @@ test('mensaje de corrección incluye clase, fecha y valor sin abrir datos técni
   const result=E.reconcile(doc,reference(),period);
   assert.match(E.correctionMessage(doc,result.alerts),/Cuenta: 2026-11-12 · 09:00 · Danza Urbana · \$44.000/);
 });
+
+test('adicional se compara con total esperado, conserva base RIP y requiere revisión individual',()=>{
+ const doc=document({total:72000,totalWords:'Setenta y dos mil pesos'});
+ const ref=reference({total:72000,ripBaseTotal:36000,additionalTotal:36000,additionalItems:[{amount:36000,reason:'Excepción'}]});
+ const result=E.reconcile(doc,ref,period);
+ assert.equal(result.difference,0);assert.equal(result.ripBaseTotal,36000);assert.equal(result.additionalTotal,36000);
+ assert.equal(result.ripCount,1);assert.ok(result.status!=='Coincide');
+ assert.match(E.reviewSummary(doc,ref,result).money,/valores adicionales/);
+});
