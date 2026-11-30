@@ -358,6 +358,12 @@ function isCanceledRecord(obj) {
     .some(value => /^(CANCELED|CANCELLED|CANCELAD[AO]|ANULAD[AO])$/.test(keyDocente(value)));
 }
 
+function isNoShowRecord(obj) {
+  const texts = [obj.comentario, obj.Comentario, obj.comentarios, obj.observaciones,
+    obj.novedades, obj.asistencia, obj.estadoAsistencia, obj.attendance, obj.notes];
+  return texts.some(value => /\bNO[\s-]+SE[\s-]+PRESENT[OA]\b/.test(keyDocente(value)));
+}
+
 function isMusifamiliarRecord(obj) {
   const fields = ["servicio", "Servicio", "categoria", "Categoria", "clasif", "clasificacion", "clasificación", "L", "l", "P", "p"];
   return fields.some((field) => {
@@ -529,10 +535,16 @@ async function startFirestoreListener(filtros = null) {
 }
 
 function getFirestoreRows() {
-  const entries = Array.from(firestoreDocsById.entries()).filter(([,obj]) => !isCanceledRecord(obj));
+  const activeEntries = Array.from(firestoreDocsById.entries()).filter(([,obj]) => !isCanceledRecord(obj));
+  // Contar primero la sesión completa: quitar ausentes no convierte una
+  // grupal de varios inscritos en una sesión de participante único.
+  const counts = participantCountsByClass(activeEntries.map(([,obj]) => obj));
+  const entries = activeEntries.filter(([,obj]) => {
+    const key = classCountKey(obj, isMusifamiliarRecord(obj));
+    return !isNoShowRecord(obj) || (counts.get(key) || 1) === 1;
+  });
   const docs = entries.map(([,obj]) => obj);
   const ids = entries.map(([id]) => id);
-  const counts = participantCountsByClass(docs);
   const sourceIdsByClass = new Map();
   docs.forEach((obj, index) => {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));

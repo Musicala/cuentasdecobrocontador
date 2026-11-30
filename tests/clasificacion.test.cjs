@@ -64,3 +64,25 @@ test('canceladas explícitas se excluyen sin interpretar observaciones como canc
  ];
  assert.deepEqual(Array.from(vm.runInContext('rows.map(isCanceledRecord)',c)),[true,true,true,false,false,false]);
 });
+
+test('No se presentó no aparece en el detalle grupal ni consume la cantidad de la sesión',()=>{
+ const c=app();
+ vm.runInContext(`firestoreDocsById = new Map([
+ ['ausente',{claseId:'grupo',docente:'Ana',estudiante:'Ausente',clasificacion:'MS G',comentario:'No se presentó',cantidad:1}],
+ ['presente',{claseId:'grupo',docente:'Ana',estudiante:'Presente',clasificacion:'MS G',comentario:'Reservado',cantidad:1}]
+ ]);`,c);
+ const rows=vm.runInContext('getFirestoreRows()',c);
+ assert.equal(rows.length,1); assert.equal(rows[0][3],'Presente'); assert.equal(rows[0][14],1);
+ assert.equal(rows[0][15],'MS G'); assert.equal(rows[0]._reference.participantCount,2);
+ assert.deepEqual(Array.from(rows[0]._reference.sourceIds),['presente']);
+});
+test('único participante ausente cuenta; varios ausentes no generan clase',()=>{
+ const c=app();
+ vm.runInContext(`firestoreDocsById = new Map([
+ ['a',{claseId:'solo',docente:'Ana',estudiante:'Uno',clasificacion:'MS G',comentario:'NO SE PRESENTO',cantidad:1}]
+ ]);`,c);
+ let rows=vm.runInContext('getFirestoreRows()',c);
+ assert.equal(rows.length,1); assert.equal(rows[0][14],1); assert.equal(rows[0][15],'MS P');
+ vm.runInContext(`firestoreDocsById.set('b',{claseId:'solo',docente:'Ana',estudiante:'Dos',clasificacion:'MS G',comentario:'No se presentó',cantidad:1})`,c);
+ assert.equal(vm.runInContext('getFirestoreRows().length',c),0);
+});
