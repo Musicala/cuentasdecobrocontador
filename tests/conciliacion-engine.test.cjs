@@ -196,3 +196,27 @@ test('referencia genérica MS P conserva su tarifa sin exigir un instrumento',()
  const r=E.reconcile(document({classes:[line({service:'Piano',start:null,end:null})]}),reference({classes:[line({service:'MS P',category:'MS P'})]}),period);
  assert.equal(r.matches[0].ripIndex,0);assert.equal(r.matches[0].status,'match');assert.ok(!codes(r).includes('SERVICIO_DIFERENTE'));
 });
+
+test('resumen explica menor cobro por clase sin asociación con datos concretos', () => {
+  const ref=reference({classes:[line(),line({date:'2026-11-14'})],total:72000});
+  const doc=document(); const summary=E.reviewSummary(doc,ref,E.reconcile(doc,ref,period));
+  assert.match(summary.money,/36.000 menos/);
+  assert.match(summary.cause,/coincide con el valor de 1 clase/);
+  assert.ok(summary.issues.some(i=>i.detail.includes('2026-11-14') && i.detail.includes('Danza Urbana')));
+});
+test('resumen explica mayor cobro y no atribuye tarifas o ambigüedades a clases faltantes', () => {
+  const doc=document({classes:[line(),line({date:'2026-11-14',start:'11:00',end:'12:00',service:'Piano'})],declaredCount:2,total:72000});
+  let summary=E.reviewSummary(doc,reference(),E.reconcile(doc,reference(),period));
+  assert.match(summary.money,/36.000 más/); assert.match(summary.cause,/clase\(s\) cobrada/);
+  const expensive=document({classes:[line({amount:44000})],total:44000});
+  summary=E.reviewSummary(expensive,reference(),E.reconcile(expensive,reference(),period));
+  assert.match(summary.cause,/no permite concluir/);
+  const wrongDate=document({classes:[line({date:'2026-10-12'})],total:36000});
+  summary=E.reviewSummary(wrongDate,reference({total:72000}),E.reconcile(wrongDate,reference({total:72000}),period));
+  assert.match(summary.cause,/no permite concluir/);
+});
+test('mensaje de corrección incluye clase, fecha y valor sin abrir datos técnicos', () => {
+  const doc=document({classes:[line({amount:44000})],total:44000});
+  const result=E.reconcile(doc,reference(),period);
+  assert.match(E.correctionMessage(doc,result.alerts),/Cuenta: 2026-11-12 · 09:00 · Danza Urbana · \$44.000/);
+});

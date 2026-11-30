@@ -3,7 +3,7 @@ const E = window.ConciliacionEngine, S = window.ConciliacionSchema;
 const h = value => escapeHtml(String(value ?? ''));
 const $a = selector => document.querySelector(selector);
 const link = document.createElement('link');
-link.rel = 'stylesheet'; link.href = './automatizacion.css?v=20261127-conciliacion-3'; document.head.append(link);
+link.rel = 'stylesheet'; link.href = './automatizacion.css?v=20261130-revision-8'; document.head.append(link);
 const section = document.createElement('section');
 section.className = 'card auto-section';
 section.id = 'automatizacion';
@@ -42,7 +42,7 @@ section.innerHTML = `
     <select id="autoAlertFilter" aria-label="Tipo de alerta"><option value="">Todos los tipos de alerta</option></select>
     <select id="autoSort" aria-label="Ordenar"><option value="review">Prioridad de revisión</option><option value="name">Nombre</option><option value="status">Estado</option><option value="difference">Diferencia monetaria</option><option value="alerts">Cantidad de alertas</option><option value="date">Fecha de procesamiento</option></select>
   </div>
-  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Alertas</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
+  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Qué revisar</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
 `;
 document.querySelector('main').append(section);
 const dialog = document.createElement('dialog');
@@ -280,9 +280,14 @@ function drawRows() {
   $a('#autoRows').innerHTML = rows.map(r => '<tr><td>' + h(r.displayName) + '</td><td>' + h(r.filename || 'Pendiente') + '</td><td>' +
     h(r.teacherId ? r.reference?.classes.length ?? r.result?.ripCount ?? 0 : '—') + '</td><td>' + h(r.result?.documentCount ?? '—') + '</td><td>' +
     ((r.reference?.total ?? r.result?.ripTotal) == null ? '—' : h(money(r.reference?.total ?? r.result?.ripTotal))) + '</td><td>' + (r.result?.documentTotal == null ? '—' : h(money(r.result.documentTotal))) + '</td><td>' +
-    (r.result?.difference == null ? '—' : h(money(r.result.difference))) + '</td><td>' + pending(r).length + '</td><td>' + badge(r) + '</td><td>' +
+    (r.result?.difference == null ? '—' : h(money(r.result.difference))) + '</td><td>' + rowReview(r) + '</td><td>' + badge(r) + '</td><td>' +
     (r.id ? '<button class="ghost" data-detail="' + h(r.id) + '">Revisar</button>' : 'Sin documento') + '</td></tr>').join('') ||
     '<tr><td colspan="10">No hay cuentas para este filtro.</td></tr>';
+}
+function rowReview(r) {
+  if (!r.result) return 'Falta cargar la cuenta de cobro';
+  const summary = E.reviewSummary(r.corrected || r.original || {}, r.reference, r.result);
+  return '<b>' + h(summary.money) + '</b>' + (summary.issues.length ? '<br>' + h(summary.issues[0].title) + '<br>' + h(summary.issues.length) + ' clase(s) o dato(s) por revisar' : '<br>' + h(pending(r).length) + ' alerta(s)');
 }
 function showDetail(id) {
   const r = records.find(r => r.id === id); if (!r) return;
@@ -293,10 +298,21 @@ function renderDetail() {
   const r = selected, doc = r.corrected || r.original;
   $a('#autoDetailTitle').textContent = doc.teacherName || r.filename;
   const teachers = snapshot?.teachers || [];
+  const review = E.reviewSummary(doc, r.reference, r.result);
   $a('#autoDetail').innerHTML = `
     <div class="auto-toolbar">${badge(r)}<span>${h(r.period.from)} al ${h(r.period.to)} · Versión ${r.version}</span>
       <button data-action="original" class="ghost">Ver documento original</button><button data-action="history" class="ghost">Historial de decisiones</button></div>
+    <section class="auto-review" aria-label="Qué debes revisar primero">
+      <h3>Qué debes revisar primero</h3><p><b>${h(review.money)}</b></p>
+      ${review.cause ? '<p>'+h(review.cause)+'</p>' : ''}
+      ${review.issues.length ? '<ul>'+review.issues.map(issue=>'<li><b>'+h(issue.title)+'</b><p class="auto-evidence">'+h(issue.detail)+'</p></li>').join('')+'</ul>' : '<p>No se detectaron diferencias entre las clases asociadas. Revisa las alertas de datos y documentos antes de aprobar.</p>'}
+    </section>
     <p>Total declarado: <b>${doc.total == null ? 'Sin determinar' : h(money(doc.total))}</b> · Total RIP: <b>${r.result.ripTotal == null ? 'Sin determinar' : h(money(r.result.ripTotal))}</b> · Diferencia: <b>${r.result.difference == null ? 'Sin determinar' : h(money(r.result.difference))}</b></p>
+    <h3>Comparación de clases</h3>
+    <label><input type="checkbox" id="autoOnlyIssues" checked>Mostrar únicamente inconsistencias</label>
+    <div class="tableWrap"><table><thead><tr><th>Qué revisar</th><th>Fecha documento</th><th>Fecha RIP</th><th>Servicio documento / RIP</th><th>Horario documento</th><th>Horario RIP</th><th>Integrantes RIP</th><th>Clasificación y tarifa del docente</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
+    <p class="hint">Las coincidencias se asocian automáticamente. Cambiar una asociación es opcional y solo se necesita para corregirla o resolver una ambigüedad.</p>
+    <button data-action="links" class="ghost" hidden id="autoSaveLinks">Guardar cambios de asociación</button>
     <p class="hint">Modelo: ${h(r.model)} · Tokens: ${h(r.usage?.total_tokens ?? 'No disponibles')} · Costo USD: ${h(r.costUsd ?? 'Sin tarifa configurada')} · Motor: ${h(r.engineVersion)}</p>
     <details><summary>Información general extraída</summary><pre>${h(JSON.stringify(Object.fromEntries(Object.entries(doc).filter(([key]) => key !== 'classes')), null, 2))}</pre></details>
     <div id="autoOriginal"></div><div id="autoHistory"></div>
@@ -309,17 +325,12 @@ function renderDetail() {
     <h3>Alertas y evidencia</h3>
     ${r.stale ? '<p class="auto-alert">Se muestra la comparación actual con RIP. Pulsa Volver a conciliar para guardar esta versión sin consumir OpenAI. La aprobación anterior requiere nueva revisión.</p>' : ''}
     <div id="autoAlerts">${r.result.alerts.map((a, index) => '<div class="auto-alert ' + (a.severity==='info'?'informative':a.resolution ? 'resolved' : '') + '">' +
-      '<label>'+(a.severity==='info'?'Información · ':'<input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '>')+'<b>' + h(a.code) + '</b> · ' + h(a.description) + '</label>' +
+      '<label>'+(a.severity==='info'?'Información · ':'<input type="checkbox" data-alert-index="' + index + '" ' + (a.resolution ? 'disabled' : 'checked') + '>')+'<b>' + h(E.explainAlert(a).title) + '</b><span class="auto-evidence">' + h(E.explainAlert(a).detail) + '</span>' + '</label>' +
       (a.document?.page ? '<p>Página ' + h(a.document.page) + '</p>' : '') +
-      '<details><summary>Consultar evidencia del documento y RIP</summary><pre>' + h(JSON.stringify({ documento:a.document, rip:a.rip },null,2)) + '</pre></details>' +
+      '<details><summary>Ver datos técnicos de la comparación</summary><pre>' + h(JSON.stringify({ documento:a.document, rip:a.rip },null,2)) + '</pre></details>' +
       (a.severity==='info'?'':a.resolution ? '<p>Excepción: ' + h(a.resolution.reason) + ' · ' + h(a.resolution.email) + '</p>' : '<button class="ghost" data-exception="' + index + '">Justificar diferencia</button>') + '</div>').join('') || '<p>No hay alertas.</p>'}</div>
     <button class="ghost" data-action="message">Generar mensaje de corrección</button>
     <div id="autoMessageBox" hidden><textarea id="autoMessage" readonly aria-label="Mensaje de corrección"></textarea><button data-action="copy" class="ghost">Copiar mensaje</button><button data-action="request" class="ghost">Registrar solicitud de corrección</button></div>
-    <h3>Comparación de clases</h3>
-    <label><input type="checkbox" id="autoOnlyIssues">Mostrar únicamente inconsistencias</label>
-    <div class="tableWrap"><table><thead><tr><th>Fecha documento</th><th>Fecha RIP</th><th>Servicio documento / RIP</th><th>Horario documento</th><th>Horario RIP</th><th>Integrantes RIP</th><th>Clasificación y tarifa del docente</th><th>Valor documento</th><th>Valor RIP</th><th>Diferencia</th><th>Estado / Asociación manual</th></tr></thead><tbody id="autoComparison"></tbody></table></div>
-    <p class="hint">Las coincidencias se asocian automáticamente. Cambiar una asociación es opcional y solo se necesita para corregirla o resolver una ambigüedad.</p>
-    <button data-action="links" class="ghost" hidden id="autoSaveLinks">Guardar cambios de asociación</button>
     <details><summary>Corregir extracción conservando el original</summary><p class="hint">Edita los datos JSON. Usa null para datos ausentes. El motivo es obligatorio.</p><textarea class="auto-json" id="autoCorrected" spellcheck="false" aria-label="Datos extraídos">${h(JSON.stringify(doc,null,2))}</textarea><button data-action="correct" class="ghost">Guardar corrección y conciliar</button></details>
     <label>Reemplazar por documento corregido<input type="file" id="autoReplacement" accept=".pdf,.docx,.jpg,.jpeg,.png"></label>
     <details><summary>Reprocesar extracción con OpenAI</summary><p class="hint">Genera consumo de API y una nueva versión de extracción. Selecciona el mismo archivo original. Las correcciones y excepciones anteriores quedan en el historial.</p>
@@ -337,7 +348,7 @@ function drawComparison() {
     const rip = grouped.length ? {date:[...new Set(grouped.map(c=>c.date))].join(', '),service:grouped.map(c=>c.service).join(' + '),
       start:grouped.map(c=>c.start||'?').join(' + '),end:null,category:'Bloques por confirmar',rate:null,amount:grouped.reduce((s,c)=>s+c.amount,0)}
       : refs[m.ripIndex ?? m.suggestedRipIndex] || null;
-    return '<tr><td>' + h(d?.date||'—') + '</td><td>' + h(rip?.date||'—')+(suggested?'<br><b>Propuesta sin confirmar</b>':'')+'</td><td>' + h(d?.service||'Sin indicar')+'<br>RIP: '+h(rip?.service||'Sin asociación') + '</td><td>' + h(d ? (d.start || '?') + '–' + (d.end || '?') : '—') +
+    return '<tr><td><b>' + h({match:'Coincide',difference:'Revisar diferencias',review:'Confirmar asociación',missing:'Clase de RIP sin asociación en la cuenta'}[m.status]) + '</b><p class="auto-evidence">' + h(r.result.alerts.filter(a=>!a.resolution && a.severity!=="info" && (m.line!=null ? a.line===m.line : a.line==null && a.ripIndex===m.ripIndex)).map(a=>a.description).join('\n')) + '</p></td><td>' + h(d?.date||'—') + '</td><td>' + h(rip?.date||'—')+(suggested?'<br><b>Propuesta sin confirmar</b>':'')+'</td><td>' + h(d?.service||'Sin indicar')+'<br>RIP: '+h(rip?.service||'Sin asociación') + '</td><td>' + h(d ? (d.start || '?') + '–' + (d.end || '?') : '—') +
       '</td><td>' + h(rip ? (rip.start || '?') + '–' + (rip.end || '?') : '—') + '</td><td>'+h(rip?.participantCount??'—')+'</td><td>'+h(rip?.category||'—')+'<br>'+h(rip?.special?'Jornada fija':rip?.rate==null?'Sin tarifa':money(rip.rate))+'</td><td>' + (d?.amount == null ? '—' : h(money(d.amount))) +
       '</td><td>' + (rip?.amount == null ? '—' : h(money(rip.amount))) + '</td><td>' + (d?.amount != null && rip?.amount != null ? h(money(d.amount - rip.amount)) : '—') +
       '</td><td>' + h({ match:'Coincide',difference:'Con diferencias',review:'Por confirmar',missing:'RIP sin cobrar' }[m.status]) +

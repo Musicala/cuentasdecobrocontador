@@ -288,10 +288,65 @@
     if (n < 1000000) return (n < 2000 ? '' : numberWords(Math.floor(n/1000)) + ' ') + 'MIL' + (n%1000 ? ' ' + numberWords(n%1000) : '');
     return (n < 2000000 ? 'UN MILLON' : numberWords(Math.floor(n/1000000)) + ' MILLONES') + (n%1000000 ? ' ' + numberWords(n%1000000) : '');
   }
+  function classLabel(line) {
+    if (!line) return '';
+    return [line.date || 'Sin fecha', line.start || 'Sin hora', line.service || 'Sin servicio', cop(line.amount)].join(' · ');
+  }
+  function explainAlert(a) {
+    const titles = { RIP_SIN_COBRAR:'Clase de RIP sin asociación en la cuenta', CLASE_SIN_RIP:'Clase cobrada sin coincidencia en RIP',
+      POSIBLE_FECHA_DIFERENTE:'Posible fecha equivocada', ASOCIACION_AMBIGUA:'Clase pendiente de asociar',
+      VALOR_DIFERENTE:'El valor de esta clase no coincide', TARIFA_DIFERENTE:'La tarifa de esta clase no coincide',
+      CANTIDAD_DECLARADA:'Revisa la cantidad escrita en la cuenta', SUMA_INTERNA:'Las clases no suman el total de la cuenta',
+      CANTIDAD_RIP:'La cantidad de clases no coincide con RIP', TOTAL_DIFERENTE:'El total cobrado no coincide con RIP',
+      INFORMACION_AMBIGUA:'Revisa la lectura de esta clase', INASISTENCIA_ESTUDIANTE:'Revisa la inasistencia del estudiante' };
+    return { title: titles[a.code] || a.description, detail: [a.description,
+      a.document ? 'Cuenta: ' + classLabel(a.document) + (a.document.end ? ' · termina ' + a.document.end : '') : '',
+      a.rip ? 'RIP: ' + classLabel(a.rip) + (a.rip.end ? ' · termina ' + a.rip.end : '') : ''
+    ].filter(Boolean).join('\n') };
+  }
+  // Explain saved results as well as new ones; never change links or approval.
+  function reviewSummary(doc, reference, result) {
+    const refs = reference?.classes || [], lines = doc.classes || [], matches = result.matches || [];
+    const alerts = result.alerts || [];
+    const issues = [];
+    for (const m of matches) {
+      if (m.status === 'match' && !alerts.some(a => a.line === m.line && a.line != null && !a.resolution && a.severity !== 'info')) continue;
+      const d = m.line == null ? null : lines[m.line], r = m.ripIndex == null ? null : refs[m.ripIndex];
+      const related = alerts.filter(a => !a.resolution && a.severity !== 'info' &&
+        (m.line != null ? a.line === m.line : a.line == null && a.ripIndex === m.ripIndex));
+      const proposed = matches.some(other => other.suggestedRipIndex === m.ripIndex || other.suggestedRipIndices?.includes(m.ripIndex));
+      const title = !d ? (proposed ? 'RIP pendiente de confirmar asociación' : 'Clase de RIP sin asociación en la cuenta') : !r ? 'Clase cobrada sin asociación confirmada en RIP' : m.status === 'match' ? 'Revisa la observación de esta clase' : 'Esta clase no coincide';
+      issues.push({ title, detail: [d ? 'Cuenta: ' + classLabel(d) : '', r ? 'RIP: ' + classLabel(r) : '',
+        ...related.map(a => a.description)].filter(Boolean).join('\n') });
+    }
+    const difference = finite(doc.total) && finite(reference?.total) ? doc.total - reference.total : null;
+    const money = difference === null ? 'Faltan datos para comparar los totales.' : same(difference, 0)
+      ? 'La cuenta y RIP tienen el mismo total. Revisa las clases: el mismo valor no garantiza que coincidan.'
+      : 'La cuenta cobra ' + cop(Math.abs(difference)) + (difference < 0 ? ' menos' : ' más') + ' que RIP.';
+    const missing = matches.filter(m => m.line === null && m.status === 'missing');
+    const extra = matches.filter(m => m.line != null && m.ripIndex === null);
+    const uncertain = alerts.some(a => ['ASOCIACION_AMBIGUA','AGRUPACION_PENDIENTE','POSIBLE_FECHA_DIFERENTE'].includes(a.code)) || matches.some(m => m.suggestedRipIndex != null || m.suggestedRipIndices?.length);
+    const allAmounts = lines.every(l => finite(l.amount)) && refs.every(r => finite(r.amount));
+    const internalOK = allAmounts && same(lines.reduce((sum,l) => sum + l.amount,0),doc.total) && same(refs.reduce((sum,r) => sum+r.amount,0),reference?.total);
+    const valuesOK = matches.filter(m => m.line != null && m.ripIndex != null).every(m => same(lines[m.line]?.amount,refs[m.ripIndex]?.amount));
+    let cause = '';
+    if (difference !== null && !same(difference,0)) {
+      if (!uncertain && internalOK && valuesOK && difference < 0 && !extra.length && missing.length && same(missing.reduce((sum,m)=>sum+refs[m.ripIndex].amount,0),-difference))
+        cause = 'La diferencia coincide con el valor de ' + missing.length + ' clase(s) de RIP sin asociar en la cuenta. Revisa las clases listadas abajo para confirmar si faltan en el documento o en su extracción.';
+      else if (!uncertain && internalOK && valuesOK && difference > 0 && !missing.length && extra.length && same(extra.reduce((sum,m)=>sum+lines[m.line].amount,0),difference))
+        cause = 'La diferencia coincide con ' + extra.length + ' clase(s) cobrada(s) sin asociación en RIP. Confirma si falta el registro en RIP o si sobra en la cuenta.';
+      else cause = 'El total por sí solo no permite concluir que falta o sobra una clase. Revisa asociaciones, fechas, valores y suma interna.';
+    }
+    if (finite(doc.declaredCount) && doc.declaredCount !== lines.length)
+      issues.push({title:'Cantidad declarada distinta del desglose',detail:'La cuenta declara '+doc.declaredCount+' clases; se extrajeron '+lines.length+'. Revisa el documento original.'});
+    if (lines.every(l=>finite(l.amount)) && finite(doc.total) && !same(lines.reduce((sum,l)=>sum+l.amount,0),doc.total))
+      issues.push({title:'La suma interna no coincide',detail:'Las clases extraídas suman '+cop(lines.reduce((sum,l)=>sum+l.amount,0))+'; la cuenta declara '+cop(doc.total)+'. Revisa valores o filas omitidas en la extracción.'});
+    return { money, cause, issues };
+  }
   function correctionMessage(doc, alerts) {
     return 'Hola, ' + (doc.teacherName || 'profe') + '. Esperamos que estés muy bien.\n\nDurante la revisión de tu cuenta de cobro encontramos los siguientes datos que necesitamos confirmar:\n\n' +
-      alerts.map(a => '- ' + a.description).join('\n') +
+      alerts.map(a => '- ' + explainAlert(a).detail).join('\n') +
       '\n\nTe agradecemos revisar esta información y enviarnos la cuenta de cobro corregida o la aclaración correspondiente para continuar con el proceso.\n\nMuchas gracias.';
   }
-  return { VERSION, norm, date, time, similarity, identify, reconcile, amountInWords, correctionMessage };
+  return { VERSION, norm, date, time, similarity, identify, reconcile, amountInWords, correctionMessage, classLabel, explainAlert, reviewSummary };
 });

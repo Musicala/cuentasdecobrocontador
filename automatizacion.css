@@ -38,3 +38,7 @@
 .auto-section button:disabled,.auto-detail button:disabled { opacity:.5; cursor:wait; }
 .auto-section [hidden], .auto-detail [hidden] { display:none !important; }
 @media(max-width:600px) { .auto-toolbar>* { width:100%; } .auto-detail iframe { height:300px; } .auto-queue li { flex-wrap:wrap; } .auto-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .auto-kpis strong { font-size:19px; } }
+
+.auto-review { padding:16px; border:2px solid #0C41C4; border-radius:12px; background:#f5f8ff; margin:16px 0; }
+.auto-review li { margin:12px 0; }
+.auto-evidence { display:block; white-space:pre-line; margin:6px 0; font-size:14px; line-height:1.5; }
