@@ -42,7 +42,7 @@ section.innerHTML = `
     <select id="autoAlertFilter" aria-label="Tipo de alerta"><option value="">Todos los tipos de alerta</option></select>
     <select id="autoSort" aria-label="Ordenar"><option value="review">Prioridad de revisión</option><option value="name">Nombre</option><option value="status">Estado</option><option value="difference">Diferencia monetaria</option><option value="alerts">Cantidad de alertas</option><option value="date">Fecha de procesamiento</option></select>
   </div>
-  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Qué revisar</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
+  <div class="tableWrap"><table><thead><tr><th>Docente</th><th>Qué revisar</th><th>Documento</th><th>Clases RIP</th><th>Clases cobradas</th><th>Total RIP</th><th>Total cobrado</th><th>Diferencia</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="autoRows"></tbody></table></div>
 `;
 document.querySelector('main').append(section);
 const dialog = document.createElement('dialog');
@@ -277,17 +277,17 @@ function drawRows() {
     if (sort === 'date') return (b.processedAt || '').localeCompare(a.processedAt || '');
     return (b.stale ? 1000 : 0) + pending(b).length - (a.stale ? 1000 : 0) - pending(a).length;
   });
-  $a('#autoRows').innerHTML = rows.map(r => '<tr><td>' + h(r.displayName) + '</td><td>' + h(r.filename || 'Pendiente') + '</td><td>' +
+  $a('#autoRows').innerHTML = rows.map(r => '<tr><td>' + h(r.displayName) + '</td><td>' + rowReview(r) + '</td><td>' + h(r.filename || 'Pendiente') + '</td><td>' +
     h(r.teacherId ? r.reference?.classes.length ?? r.result?.ripCount ?? 0 : '—') + '</td><td>' + h(r.result?.documentCount ?? '—') + '</td><td>' +
     ((r.reference?.total ?? r.result?.ripTotal) == null ? '—' : h(money(r.reference?.total ?? r.result?.ripTotal))) + '</td><td>' + (r.result?.documentTotal == null ? '—' : h(money(r.result.documentTotal))) + '</td><td>' +
-    (r.result?.difference == null ? '—' : h(money(r.result.difference))) + '</td><td>' + rowReview(r) + '</td><td>' + badge(r) + '</td><td>' +
+    (r.result?.difference == null ? '—' : h(money(r.result.difference))) + '</td><td>' + badge(r) + '</td><td>' +
     (r.id ? '<button class="ghost" data-detail="' + h(r.id) + '">Revisar</button>' : 'Sin documento') + '</td></tr>').join('') ||
     '<tr><td colspan="10">No hay cuentas para este filtro.</td></tr>';
 }
 function rowReview(r) {
   if (!r.result) return 'Falta cargar la cuenta de cobro';
   const summary = E.reviewSummary(r.corrected || r.original || {}, r.reference, r.result);
-  return '<b>' + h(summary.money) + '</b>' + (summary.issues.length ? '<br>' + h(summary.issues[0].title) + '<br>' + h(summary.issues.length) + ' clase(s) o dato(s) por revisar' : '<br>' + h(pending(r).length) + ' alerta(s)');
+  return '<b>' + h(summary.money) + '</b>' + (summary.issues.length ? '<br>' + h(summary.issues[0].title) + '<br>' + h(summary.issues[0].detail.split('\n')[0]) + '<br>' + h(summary.issues.length) + ' clase(s) o dato(s) por revisar' : '<br>' + h(pending(r).length) + ' alerta(s)');
 }
 function showDetail(id) {
   const r = records.find(r => r.id === id); if (!r) return;
