@@ -1461,6 +1461,9 @@ function calcularConDatos(data, options = {}) {
 
 async function loadAdditionalValues() {
   await ensureAuth();
+  // El conteo original sigue disponible para personal sin permiso administrativo.
+  const email = String(firebase.auth().currentUser?.email || '').toLowerCase();
+  if (!['catalina.medina.leal@gmail.com', 'alekcaballeromusic@gmail.com'].includes(email)) { additionalValues = []; return; }
   const fn = firebaseApp.functions('us-central1').httpsCallable('conciliacionCuentas');
   additionalValues = (await fn({ action: 'additionalList', period: { from: el.desde.value, to: el.hasta.value } })).data.items || [];
 }
