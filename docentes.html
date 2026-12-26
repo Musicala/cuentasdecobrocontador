@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#220a63">
+  <title>Mis cuentas · Musicala</title>
+  <link rel="stylesheet" href="./docentes.css">
+</head>
+<body>
+  <header class="site-header"><div class="top"><a class="brand" href="./docentes.html"><span class="brand-icon">M<span>♪</span></span><span>musicala<span class="brand-sub">CUENTAS DOCENTES</span></span></a><div class="top-actions"><a href="./index.html" id="adminLink" hidden>Contador administrativo ↗</a><span id="who"></span><button id="logout" class="secondary" hidden>Cerrar sesión</button></div></div></header>
+  <main class="container">
+    <section id="login" class="login"><div class="login-mark">♪</div><div class="eyebrow">PORTAL DOCENTE</div><h1>Tu tiempo, tu arte.<br>Tu cuenta de cobro.</h1><p>Consulta tus clases, jornadas y tarifas de Musicala. Revisa, reporta novedades y radica tu cuenta desde un solo lugar.</p><button id="signIn" class="primary">Ingresar con Google <span>↗</span></button><small>Usa el correo que tienes registrado en Musicala.</small></section>
+    <div id="notice" role="status" aria-live="polite" class="notice" hidden></div>
+    <section id="workspace" hidden>
+      <div class="workspace-heading"><div><div class="eyebrow" id="roleLabel">MIS CUENTAS</div><h1 id="greeting">Mi cuenta de cobro</h1><p id="subtitle">Revisa el detalle de tu corte antes de radicar.</p></div><div class="period-control"><label for="month">Periodo de liquidación</label><div class="period-row"><input id="month" type="month"><button id="refresh" class="secondary">Actualizar</button></div><small id="cutoff"></small></div></div>
+      <div id="adminTools" hidden><div class="tabs"><button data-tab="review" class="active">Cuentas y novedades</button><button data-tab="preview">Vista docente</button><button data-tab="settings">Configuración de acceso</button></div><section id="settings" hidden></section></div>
+      <section id="previewPanel" class="card" hidden>
+        <label>Ver portal de<select id="previewTeacher"></select></label>
+        <div><h2>Vista docente · Solo lectura</h2><p id="previewHint"></p></div>
+      </section>
+      <section id="dashboard"></section>
+    </section>
+  </main>
+  <dialog id="reportDialog"><form id="reportForm"><div class="dialog-head"><div><div class="eyebrow">NOVEDAD</div><h2>Reportar una diferencia</h2></div><button type="button" class="close" data-close aria-label="Cerrar">×</button></div><p>Cuéntanos qué pasó. El equipo podrá verificarlo antes de tramitar tu cuenta.</p><label>Tipo de novedad<select id="reportKind" required><option>Clase faltante</option><option>Jornada faltante</option><option>Clase incorrecta</option><option>Tarifa incorrecta</option><option>Jornada incorrecta</option><option>Asistencia / novedad</option><option>Otro</option></select></label><label>Fecha<input id="reportDate" type="date" required></label><fieldset id="shiftFields" hidden disabled>
+    <legend>Datos de la jornada</legend>
+    <label>Fecha final (si dura varios días)<input id="shiftEndDate" type="date"></label>
+    <div class="shift-times"><label>Desde<input id="shiftStart" type="time"></label><label>Hasta<input id="shiftEnd" type="time"></label></div>
+    <p>Deja ambas horas vacías si la jornada cubre todo el día. Musicala revisará la solicitud y registrará el valor antes de incluirla en tu cuenta.</p>
+  </fieldset><label>Clase o jornada relacionada (opcional)<select id="reportLine"></select></label><label>¿Qué debemos revisar?<textarea id="reportDescription" rows="4" maxlength="2000" required placeholder="Ej. La clase del día 12 sí se realizó, pero no aparece…"></textarea></label><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button class="primary" type="submit">Enviar novedad</button></div><div class="dialog-error" role="alert"></div></form></dialog>
+  <dialog id="reviewDialog"><form id="reviewForm"><div class="dialog-head"><h2 id="reviewTitle"></h2><button type="button" class="close" data-close aria-label="Cerrar">×</button></div><p id="reviewHelp"></p><label>Resultado de la verificación<textarea id="reviewReason" rows="4" required maxlength="2000" placeholder="Registra qué verificaste y el resultado."></textarea></label><label id="checkReview" class="checkbox" hidden><input type="checkbox" id="verified"> Verifiqué las clases, tarifas, jornadas y asistencias contra la evidencia disponible.</label><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit" class="primary" id="reviewSubmit">Guardar</button></div><div class="dialog-error" role="alert"></div></form></dialog>
+  <footer>Musicala S.A.S. <span>·</span> Cuentas por prestación de servicios</footer>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+  <script src="./config.js"></script>
+  <script src="./docentes-pdf.js"></script>
+  <script src="./docentes.js"></script>
+</body>
+</html>

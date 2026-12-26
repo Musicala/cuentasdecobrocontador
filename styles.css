@@ -605,3 +605,15 @@ button.flujo:hover {
 .flujoAccount textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; resize: vertical; }
 .flujoAccount summary { cursor: pointer; margin: 8px 0; font-size: 12px; }
 .flujoAccount .hint { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap }
+  .topbar .status { max-width: 100%; white-space: normal; border-radius: 14px }
+  .topbar .dot { flex: none }
+  #estado { overflow-wrap: anywhere }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .grid > *, .grid input { min-width: 0 }
+}
+@media (max-width: 440px) {
+  .grid { grid-template-columns: minmax(0, 1fr) }
+  .grid .span2 { grid-column: auto }
+}
