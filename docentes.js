@@ -52,7 +52,38 @@
   }
   function reports(a,isAdmin){return `<section class="card"><div class="heading-row"><div><h2>Novedades</h2><p>Seguimiento de las diferencias reportadas.</p></div>${!isAdmin&&a.status!=='approved'?'<button class="text-button" data-action="report">+ Nueva</button>':''}</div>${a.reports.length?[...a.reports].reverse().map(x=>`<article class="report"><div class="heading-row"><h3>${h(x.kind)}</h3>${badge(x.status)}</div><small>${h(x.date)}${shiftLabel(x)}${x.line?' · '+h(x.line.category):''}</small><p>${h(x.description)}</p>${x.line&&isAdmin?`<small>Valor al reportar: ${money(x.line.amount)} · RIP: ${h(x.line.sourceIds.join(', ')||'Sin vínculo')}</small>`:''}${x.resolution?`<div class="response"><strong>Respuesta de Musicala</strong><p>${h(x.resolution)}</p></div>`:''}${isAdmin&&x.status==='open'?`<button class="secondary" data-action="resolve" data-report="${h(x.id)}">Registrar verificación</button>`:''}</article>`).join(''):'<div class="empty">No hay novedades reportadas.</div>'}</section>`;}
   const methodName=m=>m.kind==='bank'?m.bank+' · '+m.type:'Bre-B · '+m.type;
-  const maskedName=m=>methodName(m)+' · ••••'+m.ending;
+  const maskedName=m=>methodName(m)+' · ••••'+m.ending+(m.adminAdded?' · Agregado por administración':'');
+  function adminPayments(a){
+    const methods=current().methods;
+    const canRestore=a.submission?.payment&&['submitted','approved'].includes(a.status);
+    return `<section class="card"><h2>Destinos guardados</h2>
+      <p class="footer-note">Puedes copiar los datos de una cuenta de cobro anterior. El docente elegirá el destino al radicar. Las cuentas ya enviadas conservan sus datos.</p>
+      <div class="action-stack">
+      ${methods===undefined?'<button class="text-button" data-action="adminMethods">Consultar destinos guardados</button>':
+        methods.length?methods.map(m=>`<div class="payment-box"><b>${h(maskedName(m))}</b>
+          ${m.adminAdded?`<button class="text-button" data-action="adminRemoveMethod" data-id="${h(m.id)}">Quitar de los guardados</button>`:''}</div>`).join(''):'<small>No hay destinos guardados.</small>'}
+      <button class="secondary" data-action="adminAddMethod">+ Ingresar cuenta o llave Bre-B</button>
+      ${canRestore?`<button class="secondary" data-action="adminRestoreMethod">Guardar destino de ${h(a.submission.number)}</button>`:''}
+      </div></section>`;
+  }
+  async function managePayments(action,fields={}){
+    if(busy||role!=='admin'||tab!=='review')return;
+    const item=current(),token=epoch;
+    setBusy(true);
+    try{
+      const result=await call({...fields,action,teacherId:item.profile.teacherId,profileEmail:item.profile.email,version:item.account.version});
+      if(token!==epoch||current()!==item)return;
+      item.methods=result.methods;
+      $('#paymentDialog').close();
+      adminView();
+      if(action!=='adminMethods')setNotice(action==='adminRemoveMethod'?'Destino retirado de los guardados.':'Destino guardado para '+item.profile.name+'.','success');
+      else setNotice('');
+    }catch(e){
+      if(token!==epoch)return;
+      if($('#paymentDialog').open)$('#paymentForm .dialog-error').textContent=e.message;
+      else setNotice(e.message,'error');
+    }finally{if(token===epoch)setBusy(false);}
+  }
   function paymentSection(a,isAdmin){
     const payment=a.submission?.payment;
     if(tab==='preview')return '<div class="payment-box"><h3>Destino del pago</h3><small>Datos privados del docente</small></div>';
@@ -124,8 +155,10 @@
   }
   $('#paymentForm').addEventListener('submit',e=>{
     e.preventDefault();
-    saveMethod({action:'addMethod',kind:$('#paymentKind').value,bank:$('#paymentBank').value,
-      type:$('#paymentType').value,value:$('#paymentValue').value,repeat:$('#paymentRepeat').value});
+    const fields={kind:$('#paymentKind').value,bank:$('#paymentBank').value,
+      type:$('#paymentType').value,value:$('#paymentValue').value,repeat:$('#paymentRepeat').value};
+    if(role==='admin')managePayments('adminAddMethod',fields);
+    else saveMethod({action:'addMethod',...fields});
   });
   async function showPayment(a){
     if(role!=='admin'||tab!=='review')return;
@@ -196,7 +229,7 @@
     confirm.addEventListener('change',update);
     update();
   }
-  function adminView(){const accounts=data.accounts;const found=accounts.find(x=>x.profile.teacherId===selected);if(!found)selected=accounts[0]?.profile.teacherId||null;const item=current();$('#dashboard').innerHTML=`<div class="summary"><div class="metric total"><span>Valor radicado</span><strong>${money(accounts.filter(x=>['submitted','approved'].includes(x.account.status)).reduce((s,x)=>s+(x.account.submission?.total||0),0))}</strong><small>Sin ejecutar pagos</small></div><div class="metric"><span>En revisión</span><strong>${accounts.filter(x=>x.account.status==='submitted').length}</strong></div><div class="metric"><span>Aprobadas</span><strong>${accounts.filter(x=>x.account.status==='approved'&&!x.account.stale).length}</strong></div><div class="metric"><span>Novedades pendientes</span><strong>${accounts.reduce((s,x)=>s+x.account.reports.filter(r=>r.status==='open').length,0)}</strong></div></div><div class="admin-list"><section class="card"><div class="heading-row"><h2>Docentes vinculados</h2></div><div class="teacher-list">${accounts.length?accounts.map((x,i)=>`<button class="teacher-item ${x.profile.teacherId===selected?'active':''}" data-action="select" data-i="${i}"><span><b>${h(x.profile.name)}</b><small>${money(x.reference.total)}${!x.profile.enabled?' · Acceso desactivado':''}</small>${x.account.reports.some(n=>n.status==='open')?'<small class="pending-report">Novedad pendiente</small>':''}</span>${badge(x.account.stale?`stale`:x.account.status)}</button>`).join(''):'<div class="empty">Vincula docentes en Configuración de acceso.</div>'}</div></section><div>${item?`<div class="heading-row"><div><h2>${h(item.profile.name)}</h2><p>${h(item.profile.email)}</p></div>${badge(item.account.stale?`stale`:item.account.status)}</div>${accountCard(item.reference,item.account,true)}${reports(item.account,true)}${details(item.reference,item.account,true)}`:'<section class="card empty">Selecciona un docente para revisar su cuenta.</section>'}</div></div>`;}
+  function adminView(){const accounts=data.accounts;const found=accounts.find(x=>x.profile.teacherId===selected);if(!found)selected=accounts[0]?.profile.teacherId||null;const item=current();$('#dashboard').innerHTML=`<div class="summary"><div class="metric total"><span>Valor radicado</span><strong>${money(accounts.filter(x=>['submitted','approved'].includes(x.account.status)).reduce((s,x)=>s+(x.account.submission?.total||0),0))}</strong><small>Sin ejecutar pagos</small></div><div class="metric"><span>En revisión</span><strong>${accounts.filter(x=>x.account.status==='submitted').length}</strong></div><div class="metric"><span>Aprobadas</span><strong>${accounts.filter(x=>x.account.status==='approved'&&!x.account.stale).length}</strong></div><div class="metric"><span>Novedades pendientes</span><strong>${accounts.reduce((s,x)=>s+x.account.reports.filter(r=>r.status==='open').length,0)}</strong></div></div><div class="admin-list"><section class="card"><div class="heading-row"><h2>Docentes vinculados</h2></div><div class="teacher-list">${accounts.length?accounts.map((x,i)=>`<button class="teacher-item ${x.profile.teacherId===selected?'active':''}" data-action="select" data-i="${i}"><span><b>${h(x.profile.name)}</b><small>${money(x.reference.total)}${!x.profile.enabled?' · Acceso desactivado':''}</small>${x.account.reports.some(n=>n.status==='open')?'<small class="pending-report">Novedad pendiente</small>':''}</span>${badge(x.account.stale?`stale`:x.account.status)}</button>`).join(''):'<div class="empty">Vincula docentes en Configuración de acceso.</div>'}</div></section><div>${item?`<div class="heading-row"><div><h2>${h(item.profile.name)}</h2><p>${h(item.profile.email)}</p></div>${badge(item.account.stale?`stale`:item.account.status)}</div>${accountCard(item.reference,item.account,true)}${adminPayments(item.account)}${reports(item.account,true)}${details(item.reference,item.account,true)}`:'<section class="card empty">Selecciona un docente para revisar su cuenta.</section>'}</div></div>`;}
   function settingsView(){const people=new Map(data.teachers.map(t=>[t.id,t.name]));for(const p of data.profiles)people.set(p.teacherId,p.name);$('#settings').innerHTML=`<div class="settings-grid"><section class="card"><h2>Datos de Musicala</h2><p class="footer-note">Aparecen en las cuentas generadas.</p><form id="companyForm" class="action-stack"><label>Razón social<input name="name" maxlength="150" value="${h(data.company.name)}" required></label><label>NIT<input name="nit" maxlength="40" value="${h(data.company.nit)}" required placeholder="NIT con dígito de verificación"></label><button class="primary" type="submit">Guardar datos</button></form></section><section class="card"><h2>Vincular acceso docente</h2><p class="footer-note">Selecciona la identidad exacta de RIP y autoriza únicamente su correo verificado.</p><form id="profileForm" class="form-grid"><label class="field-wide">Docente de RIP<select name="teacherId" id="profileSelect" required><option value="">Seleccionar docente</option>${[...people].sort((a,b)=>a[1].localeCompare(b[1],'es')).map(([id,name])=>`<option value="${h(id)}">${h(name)}</option>`).join('')}</select></label><label>Correo de Google<input type="email" name="email" required maxlength="254"></label><label>Identificación<input name="identification" maxlength="60" placeholder="Cédula / documento"></label><label class="checkbox field-wide"><input type="checkbox" name="enabled" checked> Habilitar acceso a su cuenta de cobro.</label><button class="primary field-wide" type="submit">Guardar vínculo</button></form></section></div><section class="card"><h2>Accesos actuales</h2><div class="table-scroll"><table><thead><tr><th>Docente</th><th>Correo</th><th>Identificación</th><th>Acceso</th><th></th></tr></thead><tbody>${data.profiles.map((p,i)=>`<tr><td>${h(p.name)}</td><td>${h(p.email)}</td><td>${h(p.identification||'Pendiente')}</td><td>${p.enabled?'Activo':'Desactivado'}</td><td><button class="text-button" data-action="edit-profile" data-i="${i}">Editar</button></td></tr>`).join('')}</tbody></table></div></section>`;const fill=id=>{const p=data.profiles.find(x=>x.teacherId===id),f=$('#profileForm');f.email.value=p?.email||'';f.identification.value=p?.identification||'';f.enabled.checked=p?.enabled??true;};$('#profileSelect').addEventListener('change',e=>fill(e.target.value));$('#companyForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);mutate({action:'setCompany',name:f.get('name'),nit:f.get('nit')},'Datos guardados.');});$('#profileForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);mutate({action:'setProfile',teacherId:f.get('teacherId'),email:f.get('email'),identification:f.get('identification'),enabled:f.has('enabled')},'Acceso docente guardado.');});}
   function render(){
     if(!data)return;
@@ -260,7 +293,17 @@
     $('#checkReview').hidden=action!=='approve';$('#verified').required=action==='approve';$('#reviewSubmit').textContent=action==='approve'?'Confirmar aprobación':'Guardar revisión';$('#reviewDialog').showModal();}
   $('#reviewForm').addEventListener('submit',e=>{e.preventDefault();const item=current();if(!item)return;mutate({action:reviewAction,teacherId:item.profile.teacherId,version:item.account.version,reportId:reviewReport,reason:$('#reviewReason').value,verified:$('#verified').checked},'Revisión guardada.',$('#reviewDialog'));});
   document.addEventListener('click',e=>{const close=e.target.closest('[data-close]');if(close){close.closest('dialog').close();return;}const t=e.target.closest('[data-tab]');if(t){if(!busy)changeTab(t.dataset.tab);return;}if(tab==='preview')return;const b=e.target.closest('[data-action]');if(!b||busy||!data)return;const a=current()?.account;switch(b.dataset.action){
-    case'add-payment':$('#paymentForm').reset();paymentKind();$('#paymentForm .dialog-error').textContent='';$('#paymentDialog').showModal();break;
+    case'adminMethods':managePayments('adminMethods');break;
+    case'adminRestoreMethod':
+      if(window.confirm('¿Guardar '+maskedName(a.submission.payment)+' para '+current().profile.name+'?'))managePayments('adminRestoreMethod');
+      break;
+    case'adminRemoveMethod':
+      if(window.confirm('¿Quitar este destino guardado? Las cuentas ya radicadas conservarán sus datos.'))managePayments('adminRemoveMethod',{methodId:b.dataset.id});
+      break;
+    case'adminAddMethod':case'add-payment':
+      $('#paymentForm').reset();paymentKind();$('#paymentForm .dialog-error').textContent='';
+      $('#paymentOwner').textContent=role==='admin'?'Verifica que los datos de la cuenta anterior correspondan a '+current().profile.name+' ('+current().profile.email+').':'Usa una cuenta o llave a tu nombre.';
+      $('#paymentDialog').showModal();break;
     case'remove-payment':if($('#paymentChoice').value&&window.confirm('¿Eliminar este destino guardado? Las cuentas ya radicadas conservarán sus datos.'))saveMethod({action:'removeMethod',methodId:$('#paymentChoice').value});break;
     case'payment-details':showPayment(a);break;
     case'select':selected=data.accounts[+b.dataset.i].profile.teacherId;adminView();break;case'edit-profile':$('#profileSelect').value=data.profiles[+b.dataset.i].teacherId;$('#profileSelect').dispatchEvent(new Event('change'));$('#profileForm').scrollIntoView({behavior:'smooth'});break;case'add-shift':openReport(null,'Jornada faltante');break;case'report':openReport();break;case'report-line':openReport(+b.dataset.i);break;case'submit':if($('#confirm')?.checked)mutate({action:'submit',methodId:$('#paymentChoice')?.value||null,confirmedLineIds:Array.from(document.querySelectorAll('[data-check]:checked'),box=>data.reference.lines[box.dataset.check].id),version:a.version,referenceHash:current().reference.referenceHash,confirmed:true},'Cuenta radicada. Ya puedes descargar el PDF.');break;case'download':try{window.PortalPDF.download(a);}catch(err){setNotice(err.message,'error');}break;case'approve':case'return':case'resolve':openReview(b.dataset.action,b.dataset.report);break;}});

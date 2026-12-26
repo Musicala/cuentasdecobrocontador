@@ -34,7 +34,8 @@
   <dialog id="paymentDialog" aria-labelledby="paymentTitle">
     <form id="paymentForm" autocomplete="off">
       <div class="dialog-head"><h2 id="paymentTitle">Agregar destino de pago</h2><button type="button" class="close" data-close aria-label="Cerrar">×</button></div>
-      <p>Usa una cuenta o llave a tu nombre. Nunca ingreses contraseñas, PIN ni códigos de verificación.</p>
+      <p id="paymentOwner">Usa una cuenta o llave a tu nombre.</p>
+      <p>Nunca ingreses contraseñas, PIN ni códigos de verificación.</p>
       <label>Medio de pago<select id="paymentKind"><option value="bank">Cuenta bancaria</option><option value="breb">Llave Bre-B</option></select></label>
       <label id="bankLabel">Banco o entidad<input id="paymentBank" required maxlength="100"></label>
       <label><span id="paymentTypeLabel">Tipo de cuenta</span><select id="paymentType"></select></label>
@@ -64,6 +65,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
   <script src="./config.js"></script>
   <script src="./docentes-pdf.js"></script>
-  <script src="./docentes.js?v=pagos1"></script>
+  <script src="./docentes.js?v=pagos2"></script>
 </body>
 </html>
