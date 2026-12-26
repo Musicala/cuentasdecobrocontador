@@ -19,7 +19,13 @@
     }
     function endPage(){pages.push(body);}
     function row(date,concept,qty,rate,amount){if(y<105){endPage();heading(false);}line(45,y,date,9);line(115,y,truncate(concept,44),9);line(345,y,String(qty),9);line(396,y,rate==null?'Fija':money(rate),9);line(482,y,money(amount),9,true);rect(38,y-9,519,0.5,'0.89 0.87 0.93');y-=23;}
-    heading(true);for(const c of s.lines)row(c.date,(c.special?'Jornada':c.category)+' '+(c.start||'')+(c.end?' - '+c.end:''),c.quantity,c.rate,c.amount);
+    heading(true);
+    for(const c of s.lines){
+      const schedule=(c.start||'')+(c.end?' - '+c.end:'');
+      const activity=String(c.service||'').match(/taller(?:es)?\s*[-:]?\s*vacacional(?:es)?[\s:-]*(.*)/i);
+      const label=activity&&!c.special?' · '+(activity[1]||'Taller vacacional'):'';
+      row(c.date,(c.special?'Jornada':c.category)+' '+schedule+label,c.quantity,c.rate,c.amount);
+    }
     for(const x of s.extras)row('',x.reason,1,null,x.amount);
     if(y<155){endPage();heading(false);}line(38,y-3,'Total del periodo: '+money(s.total)+' COP',15,true);line(38,y-29,'Nombre del prestador: '+truncate(s.name,70),10);line(38,y-56,'Firma: __________________________________________',10);line(38,y-76,'Radicada en el portal de Musicala. Verificación: '+(account.stale?'requiere nueva revisión':account.status==='approved'?'aprobada':'pendiente')+'.',9);
     endPage();

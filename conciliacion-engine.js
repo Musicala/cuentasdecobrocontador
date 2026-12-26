@@ -241,6 +241,9 @@
       matches.push({ line: i, ripIndex: j, status: alerts.slice(before).some(a=>a.severity!=='info') ? 'difference' : 'match', manual: options.links?.[i] !== undefined });
     });
     if (reference) {
+      if (refs.some(r=>r.category==='TALLER' && !(r.rate>0))) {
+        alert('TARIFA_TALLER_PENDIENTE','Configura la tarifa TALLER del docente para completar la liquidación.',null,null,'error');
+      }
       refs.forEach((r, j) => { if (!used.has(j)) {
         alert(r.unlinkedJornada?'JORNADA_SIN_REGISTROS':proposedAggregates.has(j)?'RIP_AGRUPACION_PENDIENTE':'RIP_SIN_COBRAR',
           r.unlinkedJornada?'Jornada configurada del '+r.date+' por '+cop(r.amount)+' sin clases activas vinculadas. Revisa Jornadas; no es una clase activa de RIP.':

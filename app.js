@@ -327,7 +327,30 @@ function finalCategory(obj, participantCount = 1) {
   return category;
 }
 
+function vacationSession(obj) {
+  const row = obj.row || obj.cells || obj.valores || obj.values || obj.data;
+  const service = norm(fieldFirst(obj, ["servicio","Servicio","F","f"]) || row?.[5]);
+  const classification = upper(fieldFirst(obj, ["clasif","clasificacion","clasificación","L","l"]) || row?.[11]);
+  if (!["TV","TALLER VACACIONAL","TALLERES VACACIONALES"].includes(classification) && upper(service) !== "TV" && !/\bTALLER(?:ES)?\s*[-:]?\s*VACACIONAL(?:ES)?\b/i.test(service)) return null;
+  const type = upper(fieldFirst(obj, ["tipo","Tipo"]) || row?.[2]);
+  if (type && type !== "CLASE") return null;
+  const teacher = keyDocente(fieldFirst(obj, ["profesor","Profesor","docente","Docente","H","h"]) || row?.[7]);
+  const date = parseDateFlexible(firestoreValueToCell(fieldFirst(obj, ["fecha","Fecha","fechaRaw","FechaRaw","E","e"]) || row?.[4]));
+  if (!date || !teacher) return null;
+  const start = minutesFromTime(fieldFirst(obj, ["hora","Hora","horaInicio","horaClase","inicio","startTime"])) ?? minutesFromDate(date);
+  const end = minutesFromTime(fieldFirst(obj, ["horaFin","horaFinal","fin","endTime"]));
+  const duration = Number(obj.duracionMinutos);
+  const minutes = Number.isFinite(duration) && duration > 0 ? duration :
+    start !== null && end !== null && end > start ? end - start : null;
+  const day = JSON.stringify([teacher,ymd(date)]);
+  const activity = keyDocente(service).replace(/^.*?TALLER(?:ES)?\s*[-:]?\s*VACACIONAL(?:ES)?/, "").replace(/^[\s:-]+/, "");
+  const session = start === null ? obj.wixSessionId || obj.wixEventId || obj.claseId || obj.classUniqueId || obj.K : "";
+  return {day, minutes, id:JSON.stringify(["TV",day,start,session || activity])};
+}
+
 function classCountKey(obj, forceComposite = false) {
+  const workshop = vacationSession(obj);
+  if (workshop) return workshop.id;
   const unique = norm(fieldFirst(obj, ["K", "k", "classUniqueId", "claseId", "claseKey"]));
   const canonical = (fecha, servicio, hora, docente) => {
     const day = parseDateFlexible(fecha);
@@ -392,7 +415,7 @@ function isGroupCategory(cat) {
 // docente, servicio, fecha y hora representan una sola clase.
 function isGroupLikeCategory(cat) {
   const key = upper(cat);
-  return isGroupCategory(key) || key === "MF" || key.includes("MUSIFAMILIAR");
+  return isGroupCategory(key) || key === "TALLER" || key === "MF" || key.includes("MUSIFAMILIAR");
 }
 
 function firestoreDocToRow(obj, participantCount = 1, qtyOverride = null) {
@@ -554,22 +577,36 @@ function getFirestoreRows() {
     sourceIdsByClass.get(key).push(ids[index]);
   });
   const countedGroupClasses = new Set();
+  // RIP guarda una fila por estudiante. El umbral diario se mide por sesión.
+  const sessions = new Map();
+  const dailyMinutes = new Map();
+  for (const doc of docs) {
+    const session = vacationSession(doc);
+    if (!session) continue;
+    const previous = sessions.get(session.id);
+    if (!previous || session.minutes > previous.minutes) sessions.set(session.id,session);
+  }
+  for (const {day,minutes} of sessions.values()) {
+    dailyMinutes.set(day,(dailyMinutes.get(day)||0)+(minutes ?? 60));
+  }
 
   return docs.map((obj, index) => {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
     const participantCount = counts.get(key) || 1;
-    const cat = finalCategory(obj, participantCount);
+    const session = sessions.get(key);
+    const cat = session ? (dailyMinutes.get(session.day)>60 ? "TALLER" : "MS G") : finalCategory(obj, participantCount);
     let qty = firestoreQty(obj);
 
     if (isGroupLikeCategory(cat)) {
       if (countedGroupClasses.has(key)) qty = 0;
       else {
         countedGroupClasses.add(key);
-        qty = 1;
+        qty = session ? (session.minutes ?? 60)/60 : 1;
       }
     }
 
     const row = firestoreDocToRow(obj, participantCount, qty);
+    if (session) row[CFG.IDX.CAT] = cat;
     // Evidence for reconciliation only; existing columns and liquidation remain unchanged.
     row._reference = {
       id: ids[index],
@@ -754,16 +791,20 @@ function tarifasForDocente(docente) {
   const kdoc = keyDocente(docente);
   return {
     ...defaultTarifas(),
+    TALLER: 0, // La tarifa vacacional se pacta por docente.
     ...(tarifasDocentes[kdoc]?.rates || {}),
   };
 }
 
 function tarifaFor(docente, cat) {
-  return Number(tarifasForDocente(docente)[upper(cat)] ?? 0);
+  const rate = Number(tarifasForDocente(docente)[upper(cat)] ?? 0);
+  if (upper(cat) === "TALLER" && !(rate > 0)) return 0;
+  return rate;
 }
 
 function categoriasTarifasDisponibles(extraCats = []) {
   return Array.from(new Set([
+    "TALLER",
     ...Object.keys(defaultTarifas()).map(upper),
     ...extraCats.map(upper),
   ])).filter(Boolean).sort((a, b) => a.localeCompare(b, "es"));
@@ -1141,6 +1182,8 @@ function openDetalle(docenteDisplay, cat) {
     total += x.qty;
     const f = ymd(x.fecha);
     const nombreBase = norm(x.nombre) || "(Sin nombre)";
+    const workshop = /taller(?:es)?\s*[-:]?\s*vacacional(?:es)?/i.test(x.reference?.service || "");
+    const sessionInfo = workshop ? [x.reference.start, x.reference.service].filter(Boolean).join(" · ") : "";
     const nombre = x.jornada ? `${nombreBase} · ${x.jornada} · ${money(x.valor || 0)}` : nombreBase;
     const linkedClasses = (x.clases || []).map((clase) => {
       const minute = minutesFromDate(clase.fecha);
@@ -1152,7 +1195,7 @@ function openDetalle(docenteDisplay, cat) {
       ? `<details class="detalleJornadaClases"><summary>${x.clases.length} clase${x.clases.length === 1 ? "" : "s"} vinculada${x.clases.length === 1 ? "" : "s"}</summary><ul>${linkedClasses}</ul></details>`
       : "";
     return `<tr>
-      <td>${escapeHtml(nombre)}${linkedHtml}</td>
+      <td>${escapeHtml(nombre)}${sessionInfo ? "<br><small>"+escapeHtml(sessionInfo)+"</small>" : ""}${linkedHtml}</td>
       <td>${f}</td>
       <td style="text-align:right;">${formatQty(x.qty)}</td>
     </tr>`;
@@ -1176,7 +1219,7 @@ function renderTable(out, cats, totals) {
 
     for (const cat of cats) {
       const v = r.cats[cat] || 0;
-      const shown = formatQty(v);
+      const shown = cat === "TALLER" && r.missingWorkshopRate ? formatQty(v)+" · Falta tarifa" : formatQty(v);
 
       if (v !== 0) {
         cells.push(`<td class="clickable" data-doc="${escapeHtml(r.docente)}" data-cat="${escapeHtml(cat)}">${shown}</td>`);
@@ -1203,6 +1246,7 @@ function renderTable(out, cats, totals) {
 /* ---------- Export ---------- */
 
 function exportCSV() {
+  if (last?.out?.some(r=>r.missingWorkshopRate)) return alert("Completa la tarifa TALLER antes de exportar.");
   if (!last) return;
   const { out, cats, filtros } = last;
 
@@ -1340,10 +1384,11 @@ function calcularConDatos(data, options = {}) {
         const classKey = `${ymd(fecha)}|${minutesFromDate(fecha) ?? "sin-hora"}|${category}`;
         let linkedClass = jornadaDetail.clases.find((item) => item.key === classKey);
         if (!linkedClass) {
-          linkedClass = { key: classKey, fecha, categoria: category, estudiantes: [] };
+          linkedClass = { key: classKey, fecha, categoria: category, estudiantes: [], sourceIds: [] };
           jornadaDetail.clases.push(linkedClass);
         }
         if (nombre && !linkedClass.estudiantes.includes(nombre)) linkedClass.estudiantes.push(nombre);
+        for (const sourceId of r._reference?.sourceIds || []) if (!linkedClass.sourceIds.includes(sourceId)) linkedClass.sourceIds.push(sourceId);
 
         if (!appliedJornadas.has(jornadaKey)) {
           appliedJornadas.add(jornadaKey);
@@ -1405,6 +1450,7 @@ function calcularConDatos(data, options = {}) {
       for (const cat of cats) {
         const q = row.cats[cat] || 0;
         const rate = tarifaFor(row.docente, cat);
+        if (cat === "TALLER" && q > 0 && !(rate > 0)) row.missingWorkshopRate = true;
         v += q * (isNaN(rate) ? 0 : rate);
       }
       row.value = v + Number(row.fixedValue || 0);
@@ -1442,7 +1488,9 @@ function calcularConDatos(data, options = {}) {
 
     console.table({ dropNoDoc, dropBadDate, dropOutRange });
 
-    setStatus(silent ? "Actualizado desde Firebase." : "Listo ✅", "ok");
+    if (out.some(r=>r.missingWorkshopRate)) {
+      setStatus("Total parcial. Configura la tarifa TALLER en Tarifas para completar la liquidación.", "warn");
+    } else setStatus(silent ? "Actualizado desde Firebase." : "Listo ✅", "ok");
     if (!skipFlujoRefresh) loadFlujoUploaded();
   } catch (err) {
     console.error(err);
@@ -1866,6 +1914,7 @@ function updateFlujoMarkers() {
 }
 
 async function abrirDialogFlujo() {
+  if (last?.out?.some(r=>r.missingWorkshopRate)) return alert("Completa la tarifa TALLER antes de enviar a Flujo.");
   if (!last?.out?.length) {
     setStatus("Primero carga y calcula.", "warn");
     return;
