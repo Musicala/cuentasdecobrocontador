@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#220a63">
   <title>Mis cuentas · Musicala</title>
-  <link rel="stylesheet" href="./docentes.css">
+  <link rel="stylesheet" href="./docentes.css?v=rango1">
 </head>
 <body>
   <header class="site-header"><div class="top"><a class="brand" href="./docentes.html"><span class="brand-icon">M<span>♪</span></span><span>musicala<span class="brand-sub">CUENTAS DOCENTES</span></span></a><div class="top-actions"><a href="./index.html" id="adminLink" hidden>Contador administrativo ↗</a><span id="who"></span><button id="logout" class="secondary" hidden>Cerrar sesión</button></div></div></header>
@@ -12,7 +12,17 @@
     <section id="login" class="login"><div class="login-mark">♪</div><div class="eyebrow">PORTAL DOCENTE</div><h1>Tu tiempo, tu arte.<br>Tu cuenta de cobro.</h1><p>Consulta tus clases, jornadas y tarifas de Musicala. Revisa, reporta novedades y radica tu cuenta desde un solo lugar.</p><button id="signIn" class="primary">Ingresar con Google <span>↗</span></button><small>Usa el correo que tienes registrado en Musicala.</small></section>
     <div id="notice" role="status" aria-live="polite" class="notice" hidden></div>
     <section id="workspace" hidden>
-      <div class="workspace-heading"><div><div class="eyebrow" id="roleLabel">MIS CUENTAS</div><h1 id="greeting">Mi cuenta de cobro</h1><p id="subtitle">Revisa el detalle de tu corte antes de radicar.</p></div><div class="period-control"><label for="month">Periodo de liquidación</label><div class="period-row"><input id="month" type="month"><button id="refresh" class="secondary">Actualizar</button></div><small id="cutoff"></small></div></div>
+      <div class="workspace-heading"><div><div class="eyebrow" id="roleLabel">MIS CUENTAS</div><h1 id="greeting">Mi cuenta de cobro</h1><p id="subtitle">Revisa el detalle de tu corte antes de radicar.</p></div><form id="periodForm" class="period-control">
+        <label for="month">Corte mensual del 26 al 25</label>
+        <input id="month" type="month" min="2000-01" max="2099-12">
+        <div class="period-row">
+          <label>Desde<input id="periodFrom" type="date" min="2000-01-01" max="2099-12-31" required></label>
+          <label>Hasta<input id="periodTo" type="date" min="2000-01-01" max="2099-12-31" required></label>
+          <button type="submit" id="refresh" class="primary">Aplicar rango</button>
+        </div>
+        <small id="cutoff" role="status"></small>
+        <label id="savedLabel" hidden>Periodos guardados<select id="savedPeriods"></select></label>
+      </form></div>
       <div id="adminTools" hidden><div class="tabs"><button data-tab="review" class="active">Cuentas y novedades</button><button data-tab="preview">Vista docente</button><button data-tab="settings">Configuración de acceso</button></div><section id="settings" hidden></section></div>
       <section id="previewPanel" class="card" hidden>
         <label>Ver portal de<select id="previewTeacher"></select></label>
@@ -34,6 +44,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
   <script src="./config.js"></script>
   <script src="./docentes-pdf.js"></script>
-  <script src="./docentes.js"></script>
+  <script src="./docentes.js?v=rango1"></script>
 </body>
 </html>
