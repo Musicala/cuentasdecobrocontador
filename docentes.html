@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#220a63">
   <title>Mis cuentas · Musicala</title>
-  <link rel="stylesheet" href="./docentes.css?v=asistencia1">
+  <link rel="stylesheet" href="./docentes.css?v=pagos1">
 </head>
 <body>
   <header class="site-header"><div class="top"><a class="brand" href="./docentes.html"><span class="brand-icon">M<span>♪</span></span><span>musicala<span class="brand-sub">CUENTAS DOCENTES</span></span></a><div class="top-actions"><a href="./index.html" id="adminLink" hidden>Contador administrativo ↗</a><span id="who"></span><button id="logout" class="secondary" hidden>Cerrar sesión</button></div></div></header>
@@ -31,6 +31,26 @@
       <section id="dashboard"></section>
     </section>
   </main>
+  <dialog id="paymentDialog" aria-labelledby="paymentTitle">
+    <form id="paymentForm" autocomplete="off">
+      <div class="dialog-head"><h2 id="paymentTitle">Agregar destino de pago</h2><button type="button" class="close" data-close aria-label="Cerrar">×</button></div>
+      <p>Usa una cuenta o llave a tu nombre. Nunca ingreses contraseñas, PIN ni códigos de verificación.</p>
+      <label>Medio de pago<select id="paymentKind"><option value="bank">Cuenta bancaria</option><option value="breb">Llave Bre-B</option></select></label>
+      <label id="bankLabel">Banco o entidad<input id="paymentBank" required maxlength="100"></label>
+      <label><span id="paymentTypeLabel">Tipo de cuenta</span><select id="paymentType"></select></label>
+      <label><span id="paymentValueLabel">Número de cuenta</span><input id="paymentValue" required maxlength="254" spellcheck="false" autocapitalize="off"></label>
+      <label><span id="paymentRepeatLabel">Repite el número</span><input id="paymentRepeat" required maxlength="254" spellcheck="false" autocapitalize="off"></label>
+      <p id="paymentHelp"></p>
+      <div class="dialog-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button class="primary" type="submit">Guardar destino</button></div>
+    </form>
+  </dialog>
+  <dialog id="paymentDetails" aria-labelledby="detailsTitle">
+    <div class="dialog-head"><h2 id="detailsTitle">Datos para el pago</h2><button type="button" class="close" data-close aria-label="Cerrar">×</button></div>
+    <div id="paymentBody"></div>
+    <p>Verifica el titular y el destino antes de transferir. Este portal no realiza pagos.</p>
+    <button class="secondary" data-close>Cerrar datos</button>
+  </dialog>
   <dialog id="reportDialog"><form id="reportForm"><div class="dialog-head"><div><div class="eyebrow">NOVEDAD</div><h2>Reportar una diferencia</h2></div><button type="button" class="close" data-close aria-label="Cerrar">×</button></div><p>Cuéntanos qué pasó. El equipo podrá verificarlo antes de tramitar tu cuenta.</p><label>Tipo de novedad<select id="reportKind" required><option>Clase faltante</option><option>Jornada faltante</option><option>Clase incorrecta</option><option>Tarifa incorrecta</option><option>Jornada incorrecta</option><option>Asistencia / novedad</option><option>Otro</option></select></label><label>Fecha<input id="reportDate" type="date" required></label><fieldset id="shiftFields" hidden disabled>
     <legend>Datos de la jornada</legend>
     <label>Fecha final (si dura varios días)<input id="shiftEndDate" type="date"></label>
@@ -44,6 +64,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
   <script src="./config.js"></script>
   <script src="./docentes-pdf.js"></script>
-  <script src="./docentes.js?v=asistencia1"></script>
+  <script src="./docentes.js?v=pagos1"></script>
 </body>
 </html>
