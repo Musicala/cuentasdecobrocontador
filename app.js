@@ -968,8 +968,38 @@ function findJornada(kdoc, fecha) {
   return jornadas.find(j => jornadaMatches(j, kdoc, fecha)) || null;
 }
 
+// Calcula el cupo con toda la semana, incluso si el filtro empieza a mitad de ella.
+function liquidarJornadaSemanal(j, data, filtros) {
+  if (j.modalidad !== "semanal") return j;
+  const semanas = new Map(), sesiones = new Set();
+  let normales = 0, extras = 0;
+  const registros = data.map(r => ({r, fecha:parseRowDate(r)}))
+    .filter(x => x.fecha && findJornada(keyDocente(x.r[CFG.IDX.DOCENTE]), x.fecha) === j)
+    .sort((a,b) => a.fecha - b.fecha);
+  for (const {r, fecha} of registros) {
+    if (!(parseNumberFlexible(r[CFG.IDX.CANT]) > 0)) continue;
+    const meta = r._reference || {};
+    const clave = meta.sourceIds?.length ? [...meta.sourceIds].sort().join('|') :
+      `${ymd(fecha)}|${minutesFromDate(fecha)}|${r[CFG.IDX.CAT]}|${meta.id || ''}`;
+    if (sesiones.has(clave)) continue;
+    sesiones.add(clave);
+    const inicio = minutesFromTime(meta.start), fin = minutesFromTime(meta.end);
+    const duracion = Number(meta.durationMinutes);
+    const horas = duracion > 0 ? duracion / 60 : inicio !== null && fin !== null && fin > inicio ?
+      (fin - inicio) / 60 : parseNumberFlexible(r[CFG.IDX.CANT]);
+    const lunes = new Date(fecha); lunes.setDate(lunes.getDate() - (lunes.getDay() + 6) % 7);
+    const semana = ymd(lunes), usadas = semanas.get(semana) || 0;
+    const normal = Math.min(horas, Math.max(0, Number(j.horasSemanales) - usadas));
+    semanas.set(semana, usadas + horas);
+    if (filtros.desde && fecha < filtros.desde || filtros.hasta && fecha > filtros.hasta) continue;
+    normales += normal; extras += horas - normal;
+  }
+  const valor = Math.round(normales * Number(j.valor) + extras * Number(j.valorExtra));
+  return {...j, valorOriginal:j.valor, valor, nota: `${j.nota || 'Jornada semanal'} · ${normales.toFixed(2)} h normales + ${extras.toFixed(2)} h extra`};
+}
+
 function jornadaKeyFor(kdoc, j) {
-  const base = `${kdoc}||${j.fecha}||${j.fechaHasta || ""}||${j.desde || ""}||${j.hasta || ""}||${j.valor}`;
+  const base = `${kdoc}||${j.fecha}||${j.fechaHasta || ""}||${j.desde || ""}||${j.hasta || ""}||${j.valorOriginal ?? j.valor}`;
   if (!j.rangosAdicionales?.length && !j.diasSemana) return base;
   return base + "||" + JSON.stringify([j.rangosAdicionales || [], j.diasSemana || []]);
 }
@@ -1113,7 +1143,9 @@ function jornadaRowHtml(j = {}) {
     <tr>
       <td data-label="Docente"><select class="rateInput jornadaDocente">${options}</select></td>
       <td class="jornadaPeriodo">${jornadaCalendarioHtml(j)}</td>
-      <td data-label="Valor total (COP)"><input class="rateInput jornadaValor" type="text" value="${Number(j.valor || 0)}" inputmode="numeric" placeholder="Ej. 120000" aria-label="Valor en pesos colombianos"></td>
+      <td data-label="Liquidación"><label>Modalidad<select class="rateInput jornadaModalidad"><option value="fija" ${j.modalidad !== 'semanal' ? 'selected' : ''}>Valor fijo por jornada</option><option value="semanal" ${j.modalidad === 'semanal' ? 'selected' : ''}>Horas semanales</option></select></label>
+      <label class="jornadaValorLabel">${j.modalidad === 'semanal' ? 'Tarifa por hora normal (COP)' : 'Valor total (COP)'}</label><input class="rateInput jornadaValor" type="text" value="${Number(j.valor || 0)}" inputmode="numeric" placeholder="Ej. 120000" aria-label="Valor en pesos colombianos">
+      <div class="jornadaSemanal" ${j.modalidad === 'semanal' ? '' : 'hidden'}><label>Horas normales por semana<input class="rateInput jornadaHoras" type="number" min="0.01" step="any" value="${escapeHtml(String(j.horasSemanales || ''))}"></label><label>Tarifa por hora extra (COP)<input class="rateInput jornadaExtra" type="text" inputmode="numeric" value="${Number(j.valorExtra || 0)}"></label><small>Lunes a domingo. Se pagan las horas registradas; el excedente usa la tarifa extra. Sin duración u hora final se usa la cantidad registrada como horas.</small></div></td>
 
       <td data-label="Desde"><input class="rateInput jornadaDesde" type="time" value="${escapeHtml(j.desde || "")}"></td>
       <td data-label="Hasta"><input class="rateInput jornadaHasta" type="time" value="${escapeHtml(j.hasta || "")}"></td>
@@ -1151,7 +1183,13 @@ async function saveJornadasFromUI() {
         missing?.focus();
         throw new Error("Cada jornada necesita docente, fecha y valor. Escribe el valor en la columna Valor (COP).");
       }
-      fixed.push({ docente, ...calendarioDeFila(row), desde, hasta, valor, nota });
+      const modalidad = row.querySelector('.jornadaModalidad').value;
+      const horasSemanales = Number(row.querySelector('.jornadaHoras').value);
+      const valorExtra = parseRateValue(row.querySelector('.jornadaExtra').value);
+      if (modalidad === 'semanal' && (!(horasSemanales > 0) || !Number.isFinite(horasSemanales) || !(valorExtra > 0)))
+        throw new Error('Indica las horas normales por semana y una tarifa por hora extra mayor que cero.');
+      fixed.push({ docente, ...calendarioDeFila(row), desde, hasta, valor, nota,
+        ...(modalidad === 'semanal' ? {modalidad, horasSemanales, valorExtra} : {}) });
     }
     const anteriores = jornadas;
     jornadas = fixed;
@@ -1432,6 +1470,7 @@ function calcularConDatos(data, options = {}) {
     const byDoc = new Map(); // kdoc -> row
     const catsSet = new Set();
     const appliedJornadas = new Set();
+    const jornadasLiquidadas = new Map(jornadas.map(j => [j, liquidarJornadaSemanal(j, data, filtros)]));
     const talleres = [];
 
     // Para filtrar docentes por clave
@@ -1453,7 +1492,8 @@ function calcularConDatos(data, options = {}) {
       // Nombre (D) = Ã­ndice 3
       const nombre = norm(r[3]);
 
-      const jornada = findJornada(kdoc, fecha);
+      const jornadaOriginal = findJornada(kdoc, fecha);
+      const jornada = jornadasLiquidadas.get(jornadaOriginal) || null;
       const cat = jornada ? "JORNADA" : (upper(r[CFG.IDX.CAT]) || "SIN_CATEGORIA");
       const qty = jornada ? 0 : parseNumberFlexible(r[CFG.IDX.CANT]);
       if (qty > 0 && r._reference?.workshop) {
@@ -1515,7 +1555,7 @@ function calcularConDatos(data, options = {}) {
       }
     }
 
-    for (const jornada of jornadas) {
+    for (const jornada of jornadasLiquidadas.values()) {
       const docenteDisplay = norm(jornada.docente);
       const kdoc = keyDocente(docenteDisplay);
       if (!docenteDisplay) continue;
@@ -2375,7 +2415,12 @@ function setup() {
     });
     el.jornadasBody.addEventListener("change", (ev) => {
       const row = ev.target.closest("tr");
-      if (row) actualizarJornada(row);
+      if (row) {
+        const semanal = row.querySelector('.jornadaModalidad').value === 'semanal';
+        row.querySelector('.jornadaSemanal').hidden = !semanal;
+        row.querySelector('.jornadaValorLabel').textContent = semanal ? 'Tarifa por hora normal (COP)' : 'Valor total (COP)';
+        actualizarJornada(row);
+      }
     });
   }
 

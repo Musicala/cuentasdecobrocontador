@@ -23,7 +23,7 @@ function conciliacionReference() {
           attendanceVerified: false,
           quantity: item.qty, amount: item.jornada ? Number(item.valor || 0) + rate * item.qty : rate * item.qty,
           special: !!item.jornada, linkedClasses: item.clases?.map(c => ({ key: c.key, date: ymd(c.fecha), category: c.categoria })) || [],
-          attendance: meta.attendance || null, notes: meta.notes || null });
+          attendance: meta.attendance || null, notes: item.jornada && fixed?.modalidad === "semanal" ? item.nombre : meta.notes || null });
       });
     }
     return { id, name: t.docente, identifications: [], aliases: [], total: t.value, ripBaseTotal: t.value - (t.additionalTotal || 0), additionalTotal: t.additionalTotal || 0, additionalItems: t.additionalItems || [], classes };
