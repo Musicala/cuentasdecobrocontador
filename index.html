@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <title>Contador de Cuentas de Cobro · Musicala</title>
   <meta name="theme-color" content="#f7f8fc" />
-  <link rel="stylesheet" href="./styles.css?v=portal1">
+  <link rel="stylesheet" href="./styles.css?v=jornadas-rangos-1">
 </head>
 <body>
   <header class="header">
@@ -103,6 +103,7 @@
         <div class="rowGap">
           <button class="ghost" id="btnVerTarifas" type="button">Tarifas</button>
           <button class="ghost" id="btnVerJornadas" type="button">Jornadas</button>
+          <button class="ghost" id="btnTalleres" type="button">Talleres</button>
         </div>
       </div>
 
@@ -148,12 +149,28 @@
         </form>
       </dialog>
 
+      <dialog id="dlgTalleres" class="dlg">
+        <form method="dialog" class="dlgCard">
+          <div class="dlgHead">
+            <div><div class="dlgTitle">Talleres vacacionales</div>
+              <div class="dlgSub">Elige la tarifa de cada sesión. La opción automática usa MS G hasta una hora diaria por docente y Taller si supera esa hora.</div>
+            </div>
+            <button class="x" value="cancel" aria-label="Cerrar">×</button>
+          </div>
+          <div id="talleresLista"></div>
+          <p id="talleresAviso" role="alert"></p>
+          <div class="dlgBtns">
+            <button class="ghost" value="cancel">Cancelar</button>
+            <button id="guardarTalleres" class="primary" type="button">Guardar clasificación</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="dlgJornadas" class="dlg">
         <form method="dialog" class="dlgCard">
           <div class="dlgHead">
             <div>
               <div class="dlgTitle">Jornadas por docente</div>
-              <div class="dlgSub">Un valor fijo reemplaza las clases del día completo, de un horario o de un período.</div>
+              <div class="dlgSub">El valor se paga una sola vez por todos los rangos de la jornada. Las clases de los días excluidos se liquidan con su tarifa habitual.</div>
             </div>
             <button class="x" value="cancel" aria-label="Cerrar">X</button>
           </div>
@@ -163,9 +180,8 @@
               <thead>
                 <tr>
                   <th>Docente</th>
-                  <th>Fecha inicial</th>
+                  <th>Fechas y días incluidos</th>
                   <th>Valor (COP)</th>
-                  <th>Período</th>
                   <th>Desde</th>
                   <th>Hasta</th>
                   <th>Nota</th>
@@ -178,12 +194,13 @@
           </div>
 
           <div class="dlgBtns">
+            <span id="jornadaError" role="alert"></span>
             <button id="btnAgregarJornada" class="ghost" type="button">+ Agregar jornada</button>
             <button id="btnGuardarJornadas" class="primary" type="button">Guardar</button>
           </div>
 
           <p class="dlgHint">
-            Marca “Más de un día” para indicar una fecha final; el valor se cobra una sola vez por todo el período. Deja las horas vacías para cubrir todo el día.
+            Para un solo día, deja el fin vacío. Para dos semanas, agrega otro rango y elige los días que cubre la jornada. Deja las horas vacías para cubrir el día completo.
           </p>
         </form>
       </dialog>
@@ -279,7 +296,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
   <script src="./config.js"></script>
-  <script src="./app.js?v=talleres-vacacionales-1"></script>
+  <script src="./app.js?v=jornadas-rangos-1"></script>
   <script src="https://cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js"></script>
   <script type="module" src="./cuentas.js?v=20261030-cuentas-3"></script>
   <script src="./conciliacion-engine.js?v=talleres-vacacionales-1"></script>

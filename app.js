@@ -82,6 +82,7 @@ const el = {
 let tarifasDefaults = structuredClone(CFG.DEFAULT_TARIFAS || {});
 let tarifasDocentes = {};
 let tarifasLoaded = false;
+let categoriasTaller = {};
 let jornadas = loadJornadas();
 let jornadasLoaded = false;
 let additionalValues = [];
@@ -594,7 +595,9 @@ function getFirestoreRows() {
     const key = classCountKey(obj, isMusifamiliarRecord(obj));
     const participantCount = counts.get(key) || 1;
     const session = sessions.get(key);
-    const cat = session ? (dailyMinutes.get(session.day)>60 ? "TALLER" : "MS G") : finalCategory(obj, participantCount);
+    const automatic = session && (dailyMinutes.get(session.day)>60 ? "TALLER" : "MS G");
+    const manual = session && categoriasTaller[key];
+    const cat = session ? (["MS G","TALLER"].includes(manual) ? manual : automatic) : finalCategory(obj, participantCount);
     let qty = firestoreQty(obj);
 
     if (isGroupLikeCategory(cat)) {
@@ -609,6 +612,7 @@ function getFirestoreRows() {
     if (session) row[CFG.IDX.CAT] = cat;
     // Evidence for reconciliation only; existing columns and liquidation remain unchanged.
     row._reference = {
+      workshop: session ? {key, automatic, minutes:session.minutes ?? 60} : null,
       id: ids[index],
       participantCount,
       sourceIds: sourceIdsByClass.get(key) || [],
@@ -775,6 +779,7 @@ async function loadSharedTarifas() {
   const data = snap.exists ? snap.data() || {} : {};
   tarifasDefaults = normalizeTarifasDefaults(data.defaults || CFG.DEFAULT_TARIFAS);
   tarifasDocentes = normalizeTarifasDocentes(data.docentes);
+  categoriasTaller = data.categoriasTaller || {};
   tarifasLoaded = true;
 }
 
@@ -893,17 +898,55 @@ function minutesFromDate(d) {
   return minutes === 0 ? null : minutes;
 }
 
+const diasJornada = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const semanaJornada = [1, 2, 3, 4, 5, 6, 0];
+
+function rangosJornada(j) {
+  return [{fecha:j.fecha, fechaHasta:j.fechaHasta}, ...(j.rangosAdicionales || [])];
+}
+
+function jornadaIncluyeDia(j, fecha) {
+  if (j.diasSemana && !j.diasSemana.includes(fecha.getDay())) return false;
+  const dia = ymd(fecha);
+  return rangosJornada(j).some(r => dia >= r.fecha && dia <= (r.fechaHasta || r.fecha));
+}
+
+// Cuenta semanas completas y solo recorre los días restantes del rango.
+function resumenJornada(j, filtros = {}) {
+  const dias = j.diasSemana || semanaJornada;
+  const inicio = filtros.desde && ymd(filtros.desde);
+  const fin = filtros.hasta && ymd(filtros.hasta);
+  let cantidad = 0, primera = null;
+  for (const r of rangosJornada(j)) {
+    const desde = inicio && inicio > r.fecha ? inicio : r.fecha;
+    const final = r.fechaHasta || r.fecha;
+    const hasta = fin && fin < final ? fin : final;
+    if (!desde || !hasta || desde > hasta) continue;
+    const start = Date.parse(desde);
+    const length = (Date.parse(hasta) - start) / 86400000 + 1;
+    if (!Number.isInteger(length)) continue;
+    const weekday = new Date(start).getUTCDay();
+    for (const day of dias) {
+      const offset = (day - weekday + 7) % 7;
+      if (offset >= length) continue;
+      cantidad += 1 + Math.floor((length - offset - 1) / 7);
+      const date = new Date(start + offset * 86400000).toISOString().slice(0,10);
+      if (!primera || date < primera) primera = date;
+    }
+  }
+  return {cantidad, primera};
+}
+
 function jornadaLabel(j) {
   const hours = j.desde || j.hasta ? ` ${j.desde || "00:00"}-${j.hasta || "23:59"}` : "";
-  const periodo = j.fechaHasta ? `${j.fecha} a ${j.fechaHasta}` : j.fecha;
-  return `${periodo}${hours}`;
+  const periodo = rangosJornada(j).map(r=>r.fechaHasta ? `${r.fecha} a ${r.fechaHasta}` : r.fecha).join(" · ");
+  const dias = j.diasSemana ? " · " + j.diasSemana.map(d=>diasJornada[d]).join(", ") : "";
+  return `${periodo}${dias}${hours}`;
 }
 
 function jornadaMatches(j, kdoc, fecha) {
   if (!j || keyDocente(j.docente) !== kdoc) return false;
-  const dia = ymd(fecha);
-  const fechaHasta = j.fechaHasta || j.fecha;
-  if (dia < j.fecha || dia > fechaHasta) return false;
+  if (!jornadaIncluyeDia(j, fecha)) return false;
 
   const desde = minutesFromTime(j.desde);
   const hasta = minutesFromTime(j.hasta);
@@ -926,7 +969,9 @@ function findJornada(kdoc, fecha) {
 }
 
 function jornadaKeyFor(kdoc, j) {
-  return `${kdoc}||${j.fecha}||${j.fechaHasta || ""}||${j.desde || ""}||${j.hasta || ""}||${j.valor}`;
+  const base = `${kdoc}||${j.fecha}||${j.fechaHasta || ""}||${j.desde || ""}||${j.hasta || ""}||${j.valor}`;
+  if (!j.rangosAdicionales?.length && !j.diasSemana) return base;
+  return base + "||" + JSON.stringify([j.rangosAdicionales || [], j.diasSemana || []]);
 }
 
 async function openJornadas() {
@@ -935,6 +980,7 @@ async function openJornadas() {
     await loadSharedJornadas();
   }
   renderJornadasRows();
+  $("#jornadaError").textContent = "";
   el.dlgJornadas.showModal();
 }
 
@@ -994,6 +1040,68 @@ function jornadaLinkedClassesHtml(jornada) {
   return `<details class="jornadaLinked"><summary>${classes.length} clase${classes.length === 1 ? '' : 's'}</summary><ul>${entries}</ul></details>`;
 }
 
+function jornadaRangoHtml(r = {}, extra = false) {
+  return `<div class="jornadaRango">
+    <label>Inicio<input class="rateInput jornadaFecha" type="date" value="${escapeHtml(r.fecha || '')}" aria-label="Fecha inicial"></label>
+    <label>Fin<input class="rateInput jornadaFechaHasta" type="date" value="${escapeHtml(r.fechaHasta || '')}" aria-label="Fecha final, opcional"></label>
+    ${extra ? '<button type="button" class="jornadaQuitarRango" aria-label="Quitar rango">×</button>' : ''}
+  </div>`;
+}
+
+function jornadaCalendarioHtml(j) {
+  const dias = j.diasSemana || semanaJornada;
+  const {cantidad} = resumenJornada(j);
+  return `<div class="jornadaRangos">${rangosJornada(j).map((r,i)=>jornadaRangoHtml(r, i>0)).join('')}</div>
+    <button type="button" class="jornadaAgregarRango">+ Agregar rango</button>
+    <div class="jornadaDias" role="group" aria-label="Días incluidos">
+      ${semanaJornada.map(d=>`<label><input type="checkbox" value="${d}" ${dias.includes(d)?'checked':''}><span>${diasJornada[d]}</span></label>`).join('')}
+    </div>
+    <div class="jornadaAtajos">
+      <button type="button" data-semana="laboral">Lun a vie</button>
+      <button type="button" data-semana="todos">Todos</button>
+      <strong class="jornadaConteo" aria-live="polite">${cantidad ? cantidad+' día'+(cantidad===1?'':'s') : ''}</strong>
+    </div>`;
+}
+
+function calendarioDeFila(row) {
+  const dias = Array.from(row.querySelectorAll(".jornadaDias input:checked"), input=>Number(input.value));
+  const rangos = Array.from(row.querySelectorAll(".jornadaRango"), grupo=>({
+    fecha:grupo.querySelector(".jornadaFecha").value,
+    fechaHasta:grupo.querySelector(".jornadaFechaHasta").value
+  }));
+  if (!dias.length) throw new Error("Selecciona al menos un día de la semana.");
+  for (const rango of rangos) {
+    if (!rango.fecha) throw new Error("Completa la fecha inicial de cada rango.");
+    if (rango.fechaHasta && rango.fechaHasta < rango.fecha) throw new Error("La fecha final debe ser igual o posterior a la inicial.");
+    if (!resumenJornada({...rango, diasSemana:dias}).cantidad) throw new Error("Revisa los días seleccionados. Un rango quedó sin días activos.");
+  }
+  rangos.sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  for (let i=1;i<rangos.length;i++) {
+    const prev=rangos[i-1];
+    if (rangos[i].fecha <= (prev.fechaHasta || prev.fecha)) throw new Error("Los rangos de una misma jornada se cruzan. Ajusta las fechas.");
+  }
+  const [calendario,...extra]=rangos;
+  if (extra.length) calendario.rangosAdicionales=extra;
+  if (dias.length<7) calendario.diasSemana=dias;
+  return calendario;
+}
+
+function actualizarJornada(row) {
+  $("#jornadaError").textContent = "";
+  const conteo=row.querySelector(".jornadaConteo");
+  const detalle=row.querySelector(".jornadaLinkedCell");
+  try {
+    const calendario=calendarioDeFila(row);
+    const {cantidad}=resumenJornada(calendario);
+    conteo.textContent=cantidad+(cantidad===1?" día":" días");
+    detalle.innerHTML=jornadaLinkedClassesHtml({...calendario, docente:row.querySelector(".jornadaDocente").value,
+      desde:row.querySelector(".jornadaDesde").value, hasta:row.querySelector(".jornadaHasta").value});
+  } catch (err) {
+    conteo.textContent="";
+    detalle.textContent=err.message;
+  }
+}
+
 function jornadaRowHtml(j = {}) {
   const current = norm(j.docente || "");
   const names = Array.from(new Set([current, ...docentesAll])).filter(Boolean);
@@ -1003,14 +1111,14 @@ function jornadaRowHtml(j = {}) {
   ].join("");
   return `
     <tr>
-      <td><select class="rateInput jornadaDocente">${options}</select></td>
-      <td><input class="rateInput jornadaFecha" type="date" value="${escapeHtml(j.fecha || "")}" aria-label="Fecha inicial"></td>
-      <td><input class="rateInput jornadaValor" type="text" value="${Number(j.valor || 0)}" inputmode="numeric" placeholder="Ej. 120000" aria-label="Valor en pesos colombianos"></td>
-      <td class="jornadaPeriodo"><label class="jornadaMultidiaLabel"><input class="jornadaMultidia" type="checkbox" ${j.fechaHasta ? "checked" : ""}> Más de un día</label><input class="rateInput jornadaFechaHasta" type="date" value="${escapeHtml(j.fechaHasta || "")}" aria-label="Fecha final" ${j.fechaHasta ? "" : "disabled"}></td>
-      <td><input class="rateInput jornadaDesde" type="time" value="${escapeHtml(j.desde || "")}"></td>
-      <td><input class="rateInput jornadaHasta" type="time" value="${escapeHtml(j.hasta || "")}"></td>
-      <td><input class="rateInput jornadaNota" type="text" value="${escapeHtml(j.nota || "")}" placeholder="4h, 8h..."></td>
-      <td class="jornadaLinkedCell">${jornadaLinkedClassesHtml(j)}</td>
+      <td data-label="Docente"><select class="rateInput jornadaDocente">${options}</select></td>
+      <td class="jornadaPeriodo">${jornadaCalendarioHtml(j)}</td>
+      <td data-label="Valor total (COP)"><input class="rateInput jornadaValor" type="text" value="${Number(j.valor || 0)}" inputmode="numeric" placeholder="Ej. 120000" aria-label="Valor en pesos colombianos"></td>
+
+      <td data-label="Desde"><input class="rateInput jornadaDesde" type="time" value="${escapeHtml(j.desde || "")}"></td>
+      <td data-label="Hasta"><input class="rateInput jornadaHasta" type="time" value="${escapeHtml(j.hasta || "")}"></td>
+      <td data-label="Nota"><input class="rateInput jornadaNota" type="text" value="${escapeHtml(j.nota || "")}" placeholder="4h, 8h..."></td>
+      <td class="jornadaLinkedCell" data-label="Clases vinculadas">${jornadaLinkedClassesHtml(j)}</td>
       <td><button class="rateDel jornadaDel" type="button" title="Eliminar">X</button></td>
     </tr>
   `;
@@ -1025,35 +1133,35 @@ function addJornadaRow(j = {}) {
 
 async function saveJornadasFromUI() {
   try {
+    $("#jornadaError").textContent = "";
     const fixed = [];
     const rows = Array.from(el.jornadasBody.querySelectorAll("tr"));
     for (const row of rows) {
       const docente = norm(row.querySelector(".jornadaDocente")?.value || "");
-      const fecha = norm(row.querySelector(".jornadaFecha")?.value || "");
-      const esMultidia = Boolean(row.querySelector(".jornadaMultidia")?.checked);
-      const fechaHasta = esMultidia ? norm(row.querySelector(".jornadaFechaHasta")?.value || "") : "";
+      const fecha = row.querySelector(".jornadaFecha").value;
       const desde = norm(row.querySelector(".jornadaDesde")?.value || "");
       const hasta = norm(row.querySelector(".jornadaHasta")?.value || "");
       const valorInput = row.querySelector(".jornadaValor");
       const valor = parseRateValue(valorInput?.value || "0");
       const nota = norm(row.querySelector(".jornadaNota")?.value || "");
-      if (!docente && !fecha && !fechaHasta && !valor) continue;
+      if (!docente && !valor && !Array.from(row.querySelectorAll('input[type="date"]')).some(input=>input.value)) continue;
       if (!docente || !fecha || !valor) {
         const missing = !docente ? row.querySelector(".jornadaDocente") : !fecha ? row.querySelector(".jornadaFecha") : valorInput;
         missing?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
         missing?.focus();
         throw new Error("Cada jornada necesita docente, fecha y valor. Escribe el valor en la columna Valor (COP).");
       }
-      if (esMultidia && !fechaHasta) throw new Error("Las jornadas de más de un día necesitan fecha final.");
-      if (fechaHasta && fechaHasta < fecha) throw new Error("La fecha final no puede ser anterior a la fecha inicial.");
-      fixed.push({ docente, fecha, fechaHasta, desde, hasta, valor, nota });
+      fixed.push({ docente, ...calendarioDeFila(row), desde, hasta, valor, nota });
     }
+    const anteriores = jornadas;
     jornadas = fixed;
-    await saveSharedJornadas();
+    try { await saveSharedJornadas(); }
+    catch (error) { jornadas = anteriores; throw error; }
     if (el.dlgJornadas?.open) renderJornadasRows();
     setStatus("Jornadas guardadas en Firebase.", "ok");
     return true;
   } catch (e) {
+    $("#jornadaError").textContent = e.message || String(e);
     console.error("No se pudieron guardar las jornadas en Firebase:", e);
     setStatus("No se pudieron guardar las jornadas: " + (e.message || e), "danger");
     return false;
@@ -1324,6 +1432,7 @@ function calcularConDatos(data, options = {}) {
     const byDoc = new Map(); // kdoc -> row
     const catsSet = new Set();
     const appliedJornadas = new Set();
+    const talleres = [];
 
     // Para filtrar docentes por clave
     const selectedKeys = docentesSelected ? new Set(Array.from(docentesSelected).map(keyDocente)) : null;
@@ -1347,6 +1456,10 @@ function calcularConDatos(data, options = {}) {
       const jornada = findJornada(kdoc, fecha);
       const cat = jornada ? "JORNADA" : (upper(r[CFG.IDX.CAT]) || "SIN_CATEGORIA");
       const qty = jornada ? 0 : parseNumberFlexible(r[CFG.IDX.CANT]);
+      if (qty > 0 && r._reference?.workshop) {
+        const {workshop,service,start}=r._reference;
+        talleres.push({...workshop, docente:docenteDisplay, fecha:ymd(fecha), service, start});
+      }
 
       filteredCount++;
       catsSet.add(cat);
@@ -1408,12 +1521,10 @@ function calcularConDatos(data, options = {}) {
       if (!docenteDisplay) continue;
       if (selectedKeys && !selectedKeys.has(kdoc)) continue;
 
-      const fecha = parseDateFlexible(jornada.fecha);
-      const fechaHasta = parseDateFlexible(jornada.fechaHasta || jornada.fecha);
-      if (!fecha || !fechaHasta) continue;
-      // El período se incluye si tiene al menos un día dentro del filtro actual.
-      if (filtros.desde && fechaHasta < filtros.desde) continue;
-      if (filtros.hasta && fecha > filtros.hasta) continue;
+      const {primera} = resumenJornada(jornada, filtros);
+      if (!primera) continue;
+      const fecha = parseDateFlexible(primera);
+      if (!fecha) continue;
 
       const jornadaKey = jornadaKeyFor(kdoc, jornada);
       if (appliedJornadas.has(jornadaKey)) continue;
@@ -1483,7 +1594,7 @@ function calcularConDatos(data, options = {}) {
 
     renderTable(out, cats, totals);
 
-    last = { out, cats, totals, filtros, details };
+    last = { out, cats, totals, filtros, details, talleres };
     window.dispatchEvent?.(new Event("rip:liquidacion"));
 
     console.table({ dropNoDoc, dropBadDate, dropOutRange });
@@ -1520,6 +1631,55 @@ window.setAdditionalValues = function(items) {
   additionalValues = items;
   if (firestoreLoaded && tarifasLoaded && jornadasLoaded) calcularConDatos(getFirestoreRows(), {silent:true});
 };
+
+async function abrirTalleres() {
+  const dialog = $("#dlgTalleres");
+  const list = $("#talleresLista");
+  if (!last) await cargarYCalcular();
+  if (!last) return;
+  const sesiones = last.talleres.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha) || a.docente.localeCompare(b.docente) || (a.start||"").localeCompare(b.start||""));
+  $("#talleresAviso").textContent = "";
+  list.innerHTML = sesiones.map((s,i)=>{
+    const saved = categoriasTaller[s.key] || "";
+    return `<label class="tallerFila"><span><b>${escapeHtml(s.docente)}</b> · ${s.fecha} · ${escapeHtml(s.start || "Sin hora")}
+      <small>${escapeHtml(s.service || "Taller vacacional")} · ${s.minutes} min</small></span>
+      <select class="rateInput" data-i="${i}">
+        <option value="">Automática (${s.automatic})</option>
+        <option value="MS G" ${saved==="MS G"?"selected":""}>MS G</option>
+        <option value="TALLER" ${saved==="TALLER"?"selected":""}>Taller</option>
+      </select></label>`;
+  }).join("") || "<p>No hay talleres vacacionales por clase en este rango. Revisa el filtro y las jornadas fijas.</p>";
+  const save = $("#guardarTalleres");
+  save.disabled = !sesiones.length;
+  save.onclick = async () => {
+    const changes = Array.from(list.querySelectorAll("select"),select=>{
+      const {key}=sesiones[Number(select.dataset.i)];
+      return {key, before:categoriasTaller[key] || "", after:select.value};
+    }).filter(c=>c.before!==c.after);
+    if (!changes.length) { dialog.close(); return; }
+    save.disabled = true;
+    try {
+      await ensureAuth();
+      const ref = tarifaDocRef();
+      categoriasTaller = await ref.firestore.runTransaction(async tx=>{
+        const snap = await tx.get(ref);
+        const next = {...(snap.data()?.categoriasTaller || {})};
+        for (const {key,before,after} of changes) {
+          if ((next[key] || "") !== before) throw Error("Otra persona cambió la clasificación. Vuelve a cargar los datos.");
+          if (after) next[key]=after;
+          else delete next[key];
+        }
+        tx.set(ref,{categoriasTaller:next,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{mergeFields:["categoriasTaller","updatedAt"]});
+        return next;
+      });
+      dialog.close();
+      recalcularSiHayDatos();
+    } catch (error) {
+      $("#talleresAviso").textContent=error.message;
+    } finally { save.disabled=false; }
+  };
+  dialog.showModal();
+}
 
 async function cargarYCalcular() {
   try {
@@ -2161,6 +2321,7 @@ function setup() {
   });
 
   if (el.btnVerTarifas) el.btnVerTarifas.addEventListener("click", openTarifas);
+  $("#btnTalleres")?.addEventListener("click", abrirTalleres);
   if (el.btnVerJornadas) el.btnVerJornadas.addEventListener("click", openJornadas);
 
   if (el.btnAgregarTarifa) {
@@ -2184,6 +2345,27 @@ function setup() {
 
   if (el.jornadasBody) {
     el.jornadasBody.addEventListener("click", (ev) => {
+      const row = ev.target.closest("tr");
+      if (!row) return;
+      if (ev.target.closest(".jornadaAgregarRango")) {
+        row.querySelector(".jornadaRangos").insertAdjacentHTML("beforeend", jornadaRangoHtml({},true));
+        row.querySelector(".jornadaRango:last-child .jornadaFecha").focus();
+        actualizarJornada(row);
+        return;
+      }
+      if (ev.target.closest(".jornadaQuitarRango")) {
+        ev.target.closest(".jornadaRango").remove();
+        actualizarJornada(row);
+        return;
+      }
+      const preset=ev.target.closest("[data-semana]");
+      if (preset) {
+        for (const input of row.querySelectorAll(".jornadaDias input")) {
+          input.checked=preset.dataset.semana==="todos" || (input.value!=="6" && input.value!=="0");
+        }
+        actualizarJornada(row);
+        return;
+      }
       const btn = ev.target.closest(".jornadaDel");
       if (!btn) return;
       const tr = btn.closest("tr");
@@ -2192,12 +2374,8 @@ function setup() {
       if (!el.jornadasBody.querySelector("tr")) addJornadaRow();
     });
     el.jornadasBody.addEventListener("change", (ev) => {
-      const check = ev.target.closest(".jornadaMultidia");
-      if (!check) return;
-      const fechaHasta = check.closest("tr")?.querySelector(".jornadaFechaHasta");
-      if (!fechaHasta) return;
-      fechaHasta.disabled = !check.checked;
-      if (check.checked) fechaHasta.focus();
+      const row = ev.target.closest("tr");
+      if (row) actualizarJornada(row);
     });
   }
 

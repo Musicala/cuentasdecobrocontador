@@ -465,17 +465,53 @@ td.clickable:hover {
 .tarifasDocentesTable td { min-width: 160px }
 .tarifasDocentesTable th:first-child,
 .tarifasDocentesTable td:first-child { min-width: 180px }
-.jornadasTable { min-width: 1040px }
-.jornadasTable th,
-.jornadasTable td { min-width: 110px }
-.jornadasTable th:first-child,
-.jornadasTable td:first-child { min-width: 190px }
-.jornadasTable th:nth-child(3),
-.jornadasTable td:nth-child(3) { min-width: 150px }
-.jornadaPeriodo { min-width: 160px !important }
-.jornadaMultidiaLabel { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; white-space: nowrap; font-size: 12px }
-.jornadaFechaHasta:disabled { opacity: .45; cursor: not-allowed }
-.jornadaLinkedCell { min-width: 220px !important; white-space: normal }
+
+#dlgJornadas { max-width: 1150px }
+#dlgJornadas .ratesWrap { max-height: 58vh; overflow: auto }
+#dlgJornadas .jornadasTable { display: block; min-width: 0 }
+.jornadasTable thead { display: none }
+.jornadasTable tbody { display: block }
+.jornadasTable tbody tr {
+  display: grid; grid-template-columns: minmax(290px, 1.45fr) repeat(4,minmax(110px,1fr)) 32px;
+  gap: 14px; padding: 18px; align-items: start; border-bottom: 1px solid var(--line);
+}
+.jornadasTable tbody tr:last-child { border: 0 }
+.jornadasTable tbody td { padding: 0; border: 0; text-align: left; min-width: 0; white-space: normal }
+.jornadasTable tbody td:last-child { width: auto; grid-column: 6; grid-row: 1 }
+.jornadasTable td:nth-child(1) { grid-column: 2 / 4; grid-row: 1 }
+.jornadasTable td:nth-child(2) { grid-column: 1; grid-row: 1 / 4 }
+.jornadasTable td:nth-child(3) { grid-column: 4 / 6; grid-row: 1 }
+.jornadasTable td:nth-child(6) { grid-column: 4 / 6 }
+.jornadasTable td:nth-child(7) { grid-column: 2 / 6 }
+.jornadasTable td[data-label]::before,.jornadaRango label {
+  display:block; color:var(--muted); font-weight:600; font-size:12px; margin-bottom:4px;
+}
+.jornadasTable td[data-label]::before { content:attr(data-label) }
+.jornadaRango,.jornadaDias,.jornadaAtajos { display:flex; align-items:center; gap:5px }
+.jornadaRango label { flex:1; min-width:0; text-align:left }
+.jornadaRango input { margin-top:4px; min-width:0; padding-inline:5px; width:100%; box-sizing:border-box }
+.jornadaPeriodo button { border:none; background:transparent; padding:5px 2px; color:var(--brand); font-size:12px; font-weight:700 }
+.jornadaPeriodo button:hover { text-decoration:underline }
+.jornadaPeriodo .jornadaQuitarRango { font-size:20px; color:var(--danger); margin-top:14px }
+.jornadaPeriodo .jornadaAgregarRango { display:block; margin:1px 0 10px }
+.jornadaDias label { position:relative; flex:1; min-width:0; margin:0; cursor:pointer }
+.jornadaDias input { position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; cursor:pointer }
+.jornadaDias span { display:block; text-align:center; padding:8px 0; font-size:12px; font-weight:600; border:1px solid var(--line); border-radius:8px; color:var(--muted); text-decoration:line-through }
+.jornadaDias input:checked + span { color:white; background:var(--brand); border-color:var(--brand); text-decoration:none }
+.jornadaDias input:focus-visible + span { outline:2px solid var(--brand); outline-offset:2px }
+.jornadaAtajos { margin-top:5px; gap:12px }
+.jornadaConteo { margin-left:auto; font-size:12px; color:var(--muted) }
+#jornadaError { color:var(--danger); margin-right:auto; align-self:center; font-size:13px }
+@media(max-width:900px) {
+  #dlgJornadas .dlgCard { padding:12px }
+  #dlgJornadas .jornadasTable tr { grid-template-columns: repeat(2,minmax(0,1fr)); padding:12px; gap:10px; position:relative }
+  #dlgJornadas .jornadasTable td { grid-column:1/-1; grid-row:auto; width:auto }
+  #dlgJornadas .jornadasTable td:first-child { margin-right:38px }
+  #dlgJornadas .jornadasTable td:nth-child(4) { grid-column:1 }
+  #dlgJornadas .jornadasTable td:nth-child(5) { grid-column:2 }
+  #dlgJornadas .jornadasTable td:last-child { position:absolute; top:29px; right:10px }
+  .jornadaRango input { font-size:12px; padding-inline:2px }
+}
 .jornadaLinkedHint { color: var(--muted); font-size: 12px; line-height: 1.35 }
 .jornadaLinked summary { cursor: pointer; color: var(--brand); font-weight: 700; white-space: nowrap }
 .jornadaLinked ul { margin: 8px 0 0; padding-left: 17px; max-height: 180px; overflow-y: auto; font-size: 12px; line-height: 1.4 }
@@ -617,3 +653,9 @@ button.flujo:hover {
   .grid { grid-template-columns: minmax(0, 1fr) }
   .grid .span2 { grid-column: auto }
 }
+#dlgTalleres{max-width:740px}
+#talleresLista{max-height:55vh;overflow:auto}
+.tallerFila{display:grid;grid-template-columns:1fr 180px;gap:12px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line);font-size:14px}
+.tallerFila small{display:block;color:var(--muted);margin-top:5px}
+#talleresAviso{color:var(--danger);font-size:13px}
+@media(max-width:620px){.tallerFila{grid-template-columns:1fr}}
